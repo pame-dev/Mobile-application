@@ -143,11 +143,3 @@ En el panel de Supabase:
 - **Authentication → Emails → SMTP Settings:** para usuarios reales, configurar un SMTP propio (Resend, Gmail, etc.), porque el correo integrado de Supabase solo envía a los miembros del equipo y muy pocos correos por hora.
 
 `supabase/config.toml` tiene la misma configuración para el entorno local.
-
----
-
-## Equipo
-
-- [@pame-dev](https://github.com/pame-dev)
-- [@nancyDev1005](https://github.com/nancyDev1005)
-- [@Jahir1225](https://github.com/Jahir1225)
