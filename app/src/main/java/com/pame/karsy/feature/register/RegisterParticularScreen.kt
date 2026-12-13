@@ -1,5 +1,6 @@
 package com.pame.karsy.feature.register
 
+import com.pame.karsy.core.components.CargandoBloqueo
 import androidx.compose.foundation.background
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pame.karsy.R
+import com.pame.karsy.core.theme.KarsyTextSize
 import com.pame.karsy.core.util.FormRules
 import com.pame.karsy.core.components.EstadoMunicipioPickers
 import com.pame.karsy.core.components.BackTopBar
@@ -43,9 +45,12 @@ fun RegisterParticularScreen(
     onCreated: (SessionAccount) -> Unit,
     onVerifyEmail: (String) -> Unit,
     onTerms: () -> Unit = {},
+    onPrivacy: () -> Unit = {},
     onLogin: () -> Unit = {},
     vm: RegisterViewModel = viewModel(),
 ) {
+    // Mientras guarda o envía, no deja tocar nada más (evita errores por acciones a medias).
+    CargandoBloqueo(vm.loading)
     val context = LocalContext.current
     val scroller = rememberErrorScroller(vm, esLote = false)
 
@@ -106,7 +111,7 @@ fun RegisterParticularScreen(
             Text(
                 stringResource(R.string.auth_curp_hint),
                 fontFamily = DmSans,
-                fontSize = 12.sp,
+                fontSize = KarsyTextSize.Small,
                 lineHeight = 17.sp,
                 color = KarsyMid,
                 modifier = Modifier.padding(bottom = 16.dp)
@@ -130,8 +135,20 @@ fun RegisterParticularScreen(
 
             Spacer(Modifier.height(24.dp))
             TermsCheckbox(
-                checked = vm.acceptedTerms, onCheckedChange = { vm.acceptedTerms = it }, onOpenTerms = onTerms,
+                // Sin haber abierto los términos, tocar la casilla los abre (como la web: leer y luego aceptar).
+                checked = vm.acceptedTerms,
+                onCheckedChange = { if (vm.leyoTerminos) vm.acceptedTerms = it else { vm.leyoTerminos = true; onTerms() } },
+                onOpenTerms = { vm.leyoTerminos = true; onTerms() },
                 error = vm.termsError, modifier = scroller.markModifier("terminos")
+            )
+            TermsCheckbox(
+                checked = vm.acceptedPrivacy,
+                onCheckedChange = { if (vm.leyoPrivacidad) vm.acceptedPrivacy = it else { vm.leyoPrivacidad = true; onPrivacy() } },
+                onOpenTerms = { vm.leyoPrivacidad = true; onPrivacy() },
+                error = vm.privacyError, modifier = scroller.markModifier("privacidad"),
+                prefix = stringResource(R.string.core_privacy_prefix),
+                link = stringResource(R.string.core_privacy_link),
+                suffix = stringResource(R.string.core_privacy_suffix)
             )
             PrimaryButton(
                 text = if (vm.loading) stringResource(R.string.auth_creating_profile) else stringResource(R.string.auth_create_profile),

@@ -35,7 +35,15 @@ class CarDetailViewModel : ViewModel() {
         private set
     var contactLoading by mutableStateOf(false)
         private set
+    /** No se pudo leer el contacto (red): la hoja muestra el error con "Reintentar". */
+    var contactError by mutableStateOf(false)
+        private set
+    /** El contacto ya se contó en esta visita (las estadísticas no se inflan al refrescar o reabrir). */
+    private var contactoRegistrado = false
     var sellerCars by mutableStateOf<List<Car>>(emptyList())
+        private set
+    /** Hasta 4 autos visibles del mismo tipo de carrocería (como "Vehículos similares" de la web). */
+    var similares by mutableStateOf<List<Car>>(emptyList())
         private set
 
     private var loadedId: Long? = null
@@ -56,6 +64,14 @@ class CarDetailViewModel : ViewModel() {
                 .onSuccess { detail = it; error = null }
                 .onFailure { error = it.mensajeUsuario() }
             loading = false
+            // Similares aparte: no retrasa el contador de vistas ni el favorito. Sin tipo de carrocería, no hay.
+            detail?.car?.takeIf { it.bodyType.isNotBlank() }?.let { car ->
+                launch {
+                    similares = safeCall { CarRepository.visibleCars() }.getOrDefault(emptyList())
+                        .filter { it.bodyType == car.bodyType && it.id != car.id }
+                        .take(4)
+                }
+            }
             if (detail != null) {
                 CarRepository.registerView(id)
                 if (SessionManager.userId != null) {
@@ -166,15 +182,29 @@ class CarDetailViewModel : ViewModel() {
         }
     }
 
-    /** Pide teléfono y correo del vendedor (y registra el contacto). */
+    /** Pide teléfono y correo del vendedor. Verlos no cuenta como contacto: ver [registrarContacto]. */
     fun loadContact() {
         val id = detail?.car?.id ?: return
         if (contact != null || contactLoading) return
         contactLoading = true
+        contactError = false
         viewModelScope.launch {
-            contact = safeCall { CarRepository.contact(id) }.getOrNull()
+            safeCall { CarRepository.contact(id) }
+                .onSuccess { contact = it }
+                .onFailure { contactError = true }
             contactLoading = false
         }
+    }
+
+    /**
+     * Cuenta un contacto al tocar Llamar o WhatsApp (abrir la hoja ya no cuenta). Una vez por
+     * visita; además la base de datos guarda como máximo uno por persona y auto al día.
+     */
+    fun registrarContacto() {
+        val id = detail?.car?.id ?: return
+        if (contactoRegistrado) return
+        contactoRegistrado = true
+        viewModelScope.launch { CarRepository.registrarContacto(id) }
     }
 
     /** Publicaciones visibles del vendedor para su perfil. */
@@ -187,7 +217,8 @@ class CarDetailViewModel : ViewModel() {
     }
 
     fun report(motivo: String, onDone: (String?) -> Unit) {
-        val id = detail?.car?.id ?: return
+        // Siempre se avisa a [onDone]: la hoja de reporte muestra el bloqueo de carga hasta entonces.
+        val id = detail?.car?.id ?: return onDone(texto(R.string.core_error_generic))
         viewModelScope.launch {
             safeCall { CarRepository.report(id, motivo) }
                 .onSuccess { onDone(null) }

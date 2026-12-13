@@ -1,6 +1,11 @@
 package com.pame.karsy.core.navigation
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.runtime.mutableStateListOf
+import com.pame.karsy.core.components.AvisoKarsy
+import com.pame.karsy.core.theme.KarsyCoral
 import com.pame.karsy.feature.profile.NotificationPreferencesScreen
 import com.pame.karsy.feature.profile.SavedSearchesScreen
 import androidx.activity.compose.BackHandler
@@ -19,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.pame.karsy.R
 import com.pame.karsy.core.components.RegisterToast
+import com.pame.karsy.data.repository.AdminRepository
 import com.pame.karsy.data.repository.UserRepository
 import com.pame.karsy.feature.home.AccountMenu
 import com.pame.karsy.feature.profile.LanguageSheet
@@ -33,6 +39,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,6 +77,7 @@ import com.pame.karsy.feature.onboarding.VerifyEmailScreen
 import com.pame.karsy.feature.onboarding.WelcomeScreen
 import com.pame.karsy.feature.profile.HistoryScreen
 import com.pame.karsy.feature.profile.NotificationsScreen
+import com.pame.karsy.feature.profile.rememberUnreadNotifications
 import com.pame.karsy.feature.profile.ProfileScreen
 import com.pame.karsy.feature.profile.SettingsScreen
 import com.pame.karsy.feature.profile.PrivacyNoticeScreen
@@ -81,7 +89,6 @@ import com.pame.karsy.feature.register.RegisterParticularScreen
 import com.pame.karsy.feature.register.RegisterTypeScreen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import android.widget.Toast
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -156,22 +163,39 @@ fun KarsyNavGraph(
     }
 
     /**
+     * Historial de secciones de la barra (Lotes, Favoritos, Perfil, Mi Panel…).
+     * Cambiar de sección regresa primero a Inicio, así que la pila de navegación no
+     * recuerda de dónde se venía; este historial sí, para que la flecha / "atrás" de
+     * Lotes, Favoritos y Perfil regrese a la sección anterior.
+     */
+    val sectionHistory = remember { mutableStateListOf<String>() }
+
+    /**
      * Entra a la app según el rol de la cuenta y borra el historial de onboarding:
      * admin (sea particular o lote) → panel de administración, lote → su panel de
      * vendedor, particular → inicio. El inicio queda debajo para regresar con "atrás".
      */
     fun enterAs(account: SessionAccount) {
+        // Sesión nueva: no se regresa a secciones de la sesión anterior.
+        sectionHistory.clear()
+        // Si el registro o el login empezó desde un auto (p. ej. "Contactar" como visitante), ese
+        // detalle sigue en la pila debajo de las pantallas de cuenta: se vuelve a él en lugar de
+        // mandar a Inicio, para que no tenga que buscarlo otra vez.
+        val volverAlAuto = runCatching { navController.getBackStackEntry(Routes.CarDetail.route) }.getOrNull()
+            ?.arguments?.getLong(Routes.CarDetail.ARG)?.takeIf { it > 0 }
         SessionManager.login(account)
         navController.navigate(Routes.Home.route) {
             popUpTo(navController.graph.id) { inclusive = true }
         }
         when {
+            volverAlAuto != null -> navController.navigate(Routes.CarDetail.createRoute(volverAlAuto))
             account.tienePanel -> navController.navigate(Routes.AdminDashboard.route)
             account.mode == UserMode.LOTE -> navController.navigate(Routes.Dashboard.route)
         }
     }
 
     fun enterAsGuest() {
+        sectionHistory.clear()
         SessionManager.enterAsGuest()
         navController.navigate(Routes.Home.route) {
             popUpTo(navController.graph.id) { inclusive = true }
@@ -204,7 +228,7 @@ fun KarsyNavGraph(
             // Este teléfono es el que pidió cerrar en todos lados: lo maneja Privacidad.
             if (cerrada || AuthRepository.closingEverywhere) return
             cerrada = true
-            Toast.makeText(context, revokedText, Toast.LENGTH_LONG).show()
+            AvisoKarsy.mostrar(revokedText)
             logout()
         }
         launch { AuthRepository.closedElsewhere.collect { cerrar() } }
@@ -216,12 +240,23 @@ fun KarsyNavGraph(
         }
     }
 
-    fun openCar(id: Long) = navController.navigate(Routes.CarDetail.createRoute(id))
+    /**
+     * La pantalla actual está activa (no se está yendo). Evita que un doble toque en "atrás" o en
+     * una tarjeta navegue dos veces: sacar también Inicio (pantalla en blanco) o abrir dos detalles.
+     */
+    fun puedeNavegar() = navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED
+
+    fun openCar(id: Long) {
+        if (puedeNavegar()) navController.navigate(Routes.CarDetail.createRoute(id))
+    }
     fun openAdminCar(id: Long) = navController.navigate(Routes.AdminVehicleReview.createRoute(id))
     fun goRegister() = navController.navigate(Routes.RegisterType.route)
     fun goVerifyEmail(email: String, sendCode: Boolean) =
         navController.navigate(Routes.VerifyEmail.createRoute(email, sendCode))
-    fun back() { navController.popBackStack() }
+    /** "Atrás" por un toque del usuario. Al terminar una operación se usa popBackStack() directo. */
+    fun back() {
+        if (puedeNavegar()) navController.popBackStack()
+    }
 
     /**
      * Cambia de pestaña de la barra inferior: deja Inicio como base de la pila y
@@ -232,14 +267,6 @@ fun KarsyNavGraph(
         launchSingleTop = true
         restoreState = true
     }
-
-    /**
-     * Historial de secciones de la barra (Lotes, Favoritos, Perfil, Mi Panel…).
-     * Cambiar de sección regresa primero a Inicio, así que la pila de navegación no
-     * recuerda de dónde se venía; este historial sí, para que la flecha / "atrás" de
-     * Lotes, Favoritos y Perfil regrese a la sección anterior.
-     */
-    val sectionHistory = remember { mutableStateListOf<String>() }
 
     /** Rutas de la barra a las que se puede regresar (sin argumentos, se navega con goTab). */
     val sectionRoutes = setOf(
@@ -274,15 +301,18 @@ fun KarsyNavGraph(
     // ── Barra inferior ───────────────────────────────────────────────────────
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    // Solo estas pantallas llevan barra; Mi Panel y el panel de admin se marcan como "Perfil".
+    // Pestaña marcada en la barra. Perfil ya no está en la barra (va en el encabezado): Mi perfil,
+    // Mi Panel y el panel de admin llevan barra pero sin pestaña marcada.
     val currentTab = when (currentRoute) {
         Routes.Home.route -> BottomTab.Home
         Routes.Lots.route, Routes.LotProfile.route -> BottomTab.Lots
         Routes.Favorites.route -> BottomTab.Favorites
-        Routes.Profile.route, Routes.Dashboard.route, Routes.AdminDashboard.route -> BottomTab.Profile
+        Routes.Notifications.route -> BottomTab.Notifications
         else -> null
     }
-    val showBottomBar = currentTab != null && BottomBarOverlays.count == 0
+    val conBarra = currentTab != null ||
+        currentRoute in setOf(Routes.Profile.route, Routes.Dashboard.route, Routes.AdminDashboard.route)
+    val showBottomBar = conBarra && BottomBarOverlays.count == 0
     var accountMenuOpen by rememberSaveable { mutableStateOf(false) }
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
     var languageOpen by rememberSaveable { mutableStateOf(false) }
@@ -298,13 +328,55 @@ fun KarsyNavGraph(
         else if (!accountMenuOpen && avatarUrl != null) avatarUrl
         else safeCall { UserRepository.currentUser()?.avatarUrl }.getOrNull() ?: avatarUrl
     }
+    // Pendientes del panel (admin o moderador) para el menú de la cuenta y el puntito de Perfil.
+    // Se leen al iniciar sesión, al cambiar de pantalla (p. ej. al volver del panel) y al abrir
+    // el menú, como en la web. Si falla, no se muestra nada (nunca el número de otra cuenta).
+    var panelPendientes by remember { mutableIntStateOf(0) }
+    val conPanel = SessionManager.hasPanel
+    LaunchedEffect(sessionUserId, conPanel, currentRoute, accountMenuOpen) {
+        panelPendientes = if (sessionUserId == null || !conPanel) 0
+        else safeCall { AdminRepository.panelPendientes() }.getOrDefault(0)
+    }
     val toastFavorites = stringResource(R.string.home_toast_register_favorites)
     val toastPublish = stringResource(R.string.home_toast_register_publish)
-    val toastProfile = stringResource(R.string.nav_toast_register_profile)
+    val toastNotifications = stringResource(R.string.home_toast_register_notifications)
+    // Avisos sin leer de la campana de la barra; se vuelve a contar al cambiar de pantalla.
+    val sinLeer = rememberUnreadNotifications(enabled = userMode.isLoggedIn, refresco = currentRoute)
+
+    // Menú de la cuenta: el botón de Perfil de cada encabezado lo abre y lo ancla a sí mismo (hacia abajo).
+    // Solo con sesión: el visitante no tiene botón de Perfil (en Inicio ve "Iniciar sesión").
+    val menuCuenta = if (!userMode.isLoggedIn) null else MenuCuenta(
+        abierto = accountMenuOpen,
+        puntito = panelPendientes > 0,
+        alternar = { accountMenuOpen = !accountMenuOpen },
+        menu = {
+            val account = SessionManager.account
+            AccountMenu(
+                expanded = accountMenuOpen,
+                name = account?.nombre.orEmpty(),
+                email = account?.correo.orEmpty(),
+                avatarUrl = avatarUrl,
+                onDismiss = { accountMenuOpen = false },
+                onProfile = { goSection(Routes.Profile.route) },
+                showPanel = userMode.isSeller,
+                onPanel = { goSection(Routes.Dashboard.route) },
+                showAdminPanel = SessionManager.hasPanel,
+                onAdminPanel = { goSection(Routes.AdminDashboard.route) },
+                onLanguage = { languageOpen = true },
+                onLogout = { confirmLogout = true },
+                pendientes = panelPendientes,
+                panelActivo = currentRoute == Routes.Dashboard.route,
+                adminActivo = currentRoute == Routes.AdminDashboard.route
+            )
+        }
+    )
 
     Box(Modifier.fillMaxSize()) {
         // Las pantallas con barra dejan ese espacio libre al final de su lista.
-        CompositionLocalProvider(LocalBottomBarSpace provides if (currentTab != null) BOTTOM_BAR_SPACE else 0.dp) {
+        CompositionLocalProvider(
+            LocalBottomBarSpace provides if (conBarra) BOTTOM_BAR_SPACE else 0.dp,
+            LocalMenuCuenta provides menuCuenta
+        ) {
             NavHost(
                 navController = navController,
                 startDestination = if (restored != null) Routes.Home.route else Routes.Welcome.route
@@ -362,6 +434,7 @@ fun KarsyNavGraph(
                         onCreated = ::enterAs,
                         onVerifyEmail = { goVerifyEmail(it, sendCode = false) },
                         onTerms = { navController.navigate(Routes.Terms.route) },
+                        onPrivacy = { navController.navigate(Routes.PrivacyNotice.route) },
                         onLogin = { navController.navigate(Routes.Login.route) }
                     )
                 }
@@ -371,6 +444,7 @@ fun KarsyNavGraph(
                         onCreated = ::enterAs,
                         onVerifyEmail = { goVerifyEmail(it, sendCode = false) },
                         onTerms = { navController.navigate(Routes.Terms.route) },
+                        onPrivacy = { navController.navigate(Routes.PrivacyNotice.route) },
                         onLogin = { navController.navigate(Routes.Login.route) }
                     )
                 }
@@ -380,8 +454,6 @@ fun KarsyNavGraph(
                     HomeScreen(
                         userMode = userMode,
                         onCarClick = ::openCar,
-                        onNotifications = { navController.navigate(Routes.Notifications.route) },
-                        onAdminPanel = { goTab(Routes.AdminDashboard.route) },
                         onRegister = ::goRegister,
                         onLogin = { navController.navigate(Routes.Login.route) }
                     )
@@ -390,7 +462,6 @@ fun KarsyNavGraph(
                     LotsScreen(
                         userMode = userMode,
                         onLotClick = { navController.navigate(Routes.LotProfile.createRoute(it)) },
-                        onNotifications = { navController.navigate(Routes.Notifications.route) },
                         onBack = ::leaveSection
                     )
                 }
@@ -417,13 +488,14 @@ fun KarsyNavGraph(
                         onRegister = ::goRegister,
                         onCarClick = ::openCar,
                         onEditPublication = { navController.navigate(Routes.PublishFlow.createRoute(it)) },
-                        onDuplicatePublication = { navController.navigate(Routes.PublishFlow.duplicateRoute(it)) }
+                        onDuplicatePublication = { navController.navigate(Routes.PublishFlow.duplicateRoute(it)) },
+                        onOpenLot = { navController.navigate(Routes.LotProfile.createRoute(it)) }
                     )
                 }
                 composable(Routes.Favorites.route) {
                     // "Atrás" del sistema igual que la flecha (los paneles de la pantalla tienen prioridad).
                     BackHandler(onBack = ::leaveSection)
-                    FavoritesScreen(userMode = userMode, onBack = ::leaveSection, onCarClick = ::openCar)
+                    FavoritesScreen(userMode = userMode, onBack = ::leaveSection, onCarClick = ::openCar, onExplore = ::goHome)
                 }
 
                 // ── Perfil ───────────────────────────────────────────────────
@@ -432,15 +504,14 @@ fun KarsyNavGraph(
                     ProfileScreen(
                         userMode = userMode,
                         onBack = ::leaveSection,
-                        onPanel = { navController.navigate(Routes.Dashboard.route) },
-                        onAdminPanel = { navController.navigate(Routes.AdminDashboard.route) },
+                        onPublish = { navController.navigate(Routes.PublishFlow.createRoute()) },
                         onHistory = { navController.navigate(Routes.History.route) },
                         onSettings = { navController.navigate(Routes.Settings.route) },
                         onCarClick = ::openCar
                     )
                 }
                 composable(Routes.History.route) {
-                    HistoryScreen(onBack = ::back, onCarClick = ::openCar)
+                    HistoryScreen(onBack = ::back, onCarClick = ::openCar, onExplore = ::goHome)
                 }
                 composable(Routes.Settings.route) {
                     SettingsScreen(
@@ -490,6 +561,14 @@ fun KarsyNavGraph(
                             AdminPanelRequest.section = AdminSection.Destacados
                             goSection(Routes.AdminDashboard.route)
                         },
+                        onAdminVehicles = {
+                            AdminPanelRequest.section = AdminSection.Vehiculos
+                            goSection(Routes.AdminDashboard.route)
+                        },
+                        onAdminReports = {
+                            AdminPanelRequest.section = AdminSection.Reportes
+                            goSection(Routes.AdminDashboard.route)
+                        },
                         onProfile = { goSection(Routes.Profile.route) }
                     )
                 }
@@ -497,7 +576,7 @@ fun KarsyNavGraph(
                     NotificationPreferencesScreen(onBack = ::back)
                 }
                 composable(Routes.SavedSearches.route) {
-                    SavedSearchesScreen(onBack = ::back)
+                    SavedSearchesScreen(onBack = ::back, onExplore = ::goHome)
                 }
 
                 // ── Publicar y panel del vendedor ────────────────────────────
@@ -531,22 +610,45 @@ fun KarsyNavGraph(
                         }
                     )
                 }
-                composable(Routes.Dashboard.route) {
+                composable(Routes.Dashboard.route) { entry ->
+                    // Sin sesión no hay panel de vendedor que mostrar. Solo si esta pantalla sigue siendo
+                    // la actual: al cerrar sesión ya se navegó a Bienvenida y no hay que mandar a Inicio.
+                    if (!userMode.isLoggedIn) {
+                        LaunchedEffect(Unit) { if (navController.currentBackStackEntry == entry) goHome() }
+                        return@composable
+                    }
+                    // Abierto desde el menú (p. ej. desde Perfil): regresa a esa sección, como Perfil y
+                    // Favoritos. Abierto encima de otra pantalla (un aviso, publicar): regresa a ella.
+                    val salirDelPanel = {
+                        if (navController.previousBackStackEntry?.destination?.route == Routes.Home.route) leaveSection()
+                        else back()
+                    }
+                    BackHandler(onBack = salirDelPanel)
                     DashboardScreen(
-                        onBack = ::back,
+                        onBack = salirDelPanel,
                         onNewPublication = { navController.navigate(Routes.PublishFlow.createRoute()) },
                         onEditPublication = { navController.navigate(Routes.PublishFlow.createRoute(it)) },
-                        onCarClick = ::openCar
+                        onCarClick = ::openCar,
+                        onDuplicatePublication = { navController.navigate(Routes.PublishFlow.duplicateRoute(it)) }
                     )
                 }
 
                 // ── Administración ───────────────────────────────────────────
-                composable(Routes.AdminDashboard.route) {
+                composable(Routes.AdminDashboard.route) { entry ->
+                    // Solo administración y moderadores; si la cuenta no tiene rol de panel, a Inicio. Solo si
+                    // esta pantalla sigue siendo la actual (al cerrar sesión ya se navegó a Bienvenida).
+                    if (!SessionManager.hasPanel) {
+                        LaunchedEffect(Unit) { if (navController.currentBackStackEntry == entry) goHome() }
+                        return@composable
+                    }
                     AdminDashboardScreen(
                         onCarClick = ::openAdminCar,
                         onReviewReport = { navController.navigate(Routes.AdminReportReview.createRoute(it)) },
                         onLogout = ::logout,
-                        onNotifications = { navController.navigate(Routes.Notifications.route) }
+                        onNotifications = { navController.navigate(Routes.Notifications.route) },
+                        onProfile = { goSection(Routes.Profile.route) },
+                        onSettings = { navController.navigate(Routes.Settings.route) },
+                        onIrAKarsy = ::goHome,
                     )
                 }
                 // Publicación abierta desde el panel: solo acciones de admin (aunque el admin sea el dueño).
@@ -564,7 +666,7 @@ fun KarsyNavGraph(
                         onBack = ::back,
                         onRegister = ::goRegister,
                         onCarClick = ::openAdminCar,
-                        bottomBar = { vehicle?.let { AdminVehicleReviewBar(adminVm, it, onDone = ::back) } },
+                        bottomBar = { vehicle?.let { AdminVehicleReviewBar(adminVm, it, onDone = { navController.popBackStack() }) } },
                         cambiosPendientes = true
                     )
                 }
@@ -579,7 +681,8 @@ fun KarsyNavGraph(
                     val report = adminVm.reports.firstOrNull { it.id == reportId }
                     if (report == null) {
                         // Ya resuelto o la lista aún no carga: regresa al panel.
-                        LaunchedEffect(adminVm.loading) { if (!adminVm.loading) back() }
+                        // Automático (no es un toque): sin la guarda de back(), que lo ignoraría durante la animación.
+                        LaunchedEffect(adminVm.loading) { if (!adminVm.loading) navController.popBackStack() }
                     } else if (report.type == "Usuario") {
                         // Reporte de cuenta: se revisa la cuenta del vendedor, no la publicación.
                         UserReportReviewScreen(
@@ -587,7 +690,7 @@ fun KarsyNavGraph(
                             report = report,
                             onBack = ::back,
                             onCarClick = ::openAdminCar,
-                            onDone = ::back
+                            onDone = { navController.popBackStack() }
                         )
                     } else {
                         CarDetailScreen(
@@ -599,7 +702,7 @@ fun KarsyNavGraph(
                             topNotice = { ReportReviewNotice(report) },
                             // Sin barra del dueño aunque el admin sea quien publicó.
                             bottomBar = {
-                                if (report.status == "Pendiente") ReportReviewBar(adminVm, report, onDone = ::back)
+                                if (report.status == "Pendiente") ReportReviewBar(adminVm, report, onDone = { navController.popBackStack() })
                             }
                         )
                     }
@@ -626,28 +729,17 @@ fun KarsyNavGraph(
                             }
                         BottomTab.Favorites ->
                             if (userMode.isLoggedIn) goSection(Routes.Favorites.route) else barToast = toastFavorites
-                        BottomTab.Profile ->
-                            if (userMode.isLoggedIn) accountMenuOpen = !accountMenuOpen else barToast = toastProfile
+                        // La misma pantalla que abría la campana del encabezado; un visitante no tiene avisos.
+                        BottomTab.Notifications ->
+                            if (userMode.isLoggedIn) navController.navigate(Routes.Notifications.route) { launchSingleTop = true }
+                            else barToast = toastNotifications
                     }
                 },
                 onPublish = {
                     if (userMode.isLoggedIn) navController.navigate(Routes.PublishFlow.createRoute())
                     else barToast = toastPublish
                 },
-                profileMenuOpen = accountMenuOpen,
-                profileMenu = {
-                    val account = SessionManager.account
-                    AccountMenu(
-                        expanded = accountMenuOpen,
-                        name = account?.nombre.orEmpty(),
-                        email = account?.correo.orEmpty(),
-                        avatarUrl = avatarUrl,
-                        onDismiss = { accountMenuOpen = false },
-                        onProfile = { goSection(Routes.Profile.route) },
-                        onLanguage = { languageOpen = true },
-                        onLogout = { confirmLogout = true }
-                    )
-                }
+                unread = sinLeer
             )
         }
 
@@ -662,6 +754,22 @@ fun KarsyNavGraph(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = BOTTOM_BAR_SPACE)
+            )
+        }
+
+        // Avisos de toda la app (AvisoKarsy), con el mismo estilo que el de arriba.
+        AvisoKarsy.actual?.let { aviso ->
+            RegisterToast(
+                message = aviso.texto,
+                onClose = AvisoKarsy::cerrar,
+                onRegister = {},
+                showRegister = false,
+                key = aviso.id,
+                icon = if (aviso.error) Icons.Rounded.ErrorOutline else Icons.Outlined.Info,
+                iconBackground = if (aviso.error) KarsyCoral else KarsyTeal,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = if (showBottomBar) BOTTOM_BAR_SPACE else 0.dp)
             )
         }
 

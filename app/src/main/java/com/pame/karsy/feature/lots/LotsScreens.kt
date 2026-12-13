@@ -1,7 +1,8 @@
 package com.pame.karsy.feature.lots
 
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Person
 import androidx.activity.compose.BackHandler
 import android.content.Intent
 import android.net.Uri
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +53,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -62,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil3.compose.AsyncImage
 import com.pame.karsy.R
 import com.pame.karsy.core.components.KarsyPullToRefresh
 import com.pame.karsy.core.components.RegisterToast
@@ -72,15 +76,21 @@ import com.pame.karsy.core.components.SubHeader
 import com.pame.karsy.core.locale.rememberTraduccion
 import com.pame.karsy.core.navigation.HideBottomBarWhile
 import com.pame.karsy.core.navigation.LocalBottomBarSpace
+import com.pame.karsy.core.navigation.LocalMenuCuenta
+import com.pame.karsy.core.navigation.PuntitoPerfil
 import com.pame.karsy.core.session.UserMode
 import com.pame.karsy.core.theme.DmSans
 import com.pame.karsy.core.theme.KarsyBg
 import com.pame.karsy.core.theme.KarsyBorder
+import com.pame.karsy.core.theme.KarsyImagePlaceholder
 import com.pame.karsy.core.theme.KarsyInk
 import com.pame.karsy.core.theme.KarsyMid
 import com.pame.karsy.core.theme.KarsyNavyDeep
+import com.pame.karsy.core.theme.KarsyRadius
 import com.pame.karsy.core.theme.KarsySurface
 import com.pame.karsy.core.theme.KarsyTeal
+import com.pame.karsy.core.theme.KarsyTealText
+import com.pame.karsy.core.theme.KarsyTextSize
 import com.pame.karsy.core.theme.Outfit
 import com.pame.karsy.core.theme.Tema
 import com.pame.karsy.data.model.Lot
@@ -90,13 +100,11 @@ import com.pame.karsy.feature.home.HomeFilters
 import com.pame.karsy.feature.home.VehicleCard
 import com.pame.karsy.feature.profile.AvatarViewer
 import com.pame.karsy.feature.profile.ProfileAvatar
-import com.pame.karsy.feature.profile.UnreadBadge
-import com.pame.karsy.feature.profile.rememberUnreadNotifications
 import com.pame.karsy.feature.profile.ZoomableProfileAvatar
 
 // Paleta del módulo de Lotes; en tema oscuro se usan equivalentes con el mismo contraste.
 private val LotIce: Color get() = if (Tema.oscuro) Color(0xFF1F3A4F) else Color(0xFFE2F1F8)
-private val LotOutline: Color get() = if (Tema.oscuro) KarsyBorder else Color(0xFFE5E9EC)
+private val LotOutline: Color get() = KarsyBorder
 private val SoftShadow = KarsyNavyDeep.copy(alpha = 0.06f)
 
 // ── Directorio ───────────────────────────────────────────────────────────────
@@ -106,7 +114,6 @@ private val SoftShadow = KarsyNavyDeep.copy(alpha = 0.06f)
 fun LotsScreen(
     userMode: UserMode,
     onLotClick: (String) -> Unit,
-    onNotifications: () -> Unit,
     /** Regresa a la pantalla desde la que se entró (Perfil, Favoritos…) o a Inicio. */
     onBack: () -> Unit,
     vm: LotsViewModel = viewModel(),
@@ -116,7 +123,6 @@ fun LotsScreen(
     // La lupa del encabezado muestra/oculta el buscador de lotes.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val lots = vm.visibleLots
-    val sinLeer = rememberUnreadNotifications(enabled = userMode.isLoggedIn)
 
     Column(
         Modifier
@@ -134,17 +140,19 @@ fun LotsScreen(
                     if (!searchOpen) vm.query = ""
                 }
             )
-            // Los avisos son de la cuenta: un visitante no tiene.
-            if (userMode.isLoggedIn) {
-                // Número de avisos sin leer, como en la web.
+            // Perfil (antes en la barra inferior; los avisos ahora están en la barra): mismo botón que
+            // la lupa. El menú de la cuenta se ancla aquí y se abre hacia abajo. Solo con sesión.
+            LocalMenuCuenta.current?.let { cuenta ->
                 Box {
                     HeaderSquareButton(
-                        icon = Icons.Outlined.Notifications,
-                        description = if (sinLeer > 0) pluralStringResource(R.plurals.admin2_notifications_unread, sinLeer, sinLeer)
-                        else stringResource(R.string.home_notifications),
-                        onClick = onNotifications
+                        icon = Icons.Outlined.Person,
+                        description = if (cuenta.puntito) stringResource(R.string.nav_profile_pending_cd, stringResource(R.string.nav_profile))
+                        else stringResource(R.string.nav_profile),
+                        active = cuenta.abierto,
+                        onClick = cuenta.alternar
                     )
-                    UnreadBadge(sinLeer)
+                    if (cuenta.puntito) PuntitoPerfil()
+                    cuenta.menu()
                 }
             }
         }
@@ -162,7 +170,7 @@ fun LotsScreen(
                 }
                 when {
                     vm.loading && vm.lots.isEmpty() -> items(4) {
-                        SkeletonBlock(104.dp, shape = RoundedCornerShape(16.dp))
+                        SkeletonBlock(104.dp, shape = RoundedCornerShape(KarsyRadius.Lg))
                     }
                     vm.error != null && vm.lots.isEmpty() -> item {
                         EmptyMessage(vm.error!!, Icons.Outlined.Business, action = stringResource(R.string.home_retry), onAction = { vm.load() })
@@ -184,7 +192,7 @@ fun LotsScreen(
 
 @Composable
 private fun LotsBanner() {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Lg)
     Column(
         Modifier
             .fillMaxWidth()
@@ -197,28 +205,28 @@ private fun LotsBanner() {
             Box(
                 Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(KarsyRadius.Md))
                     .background(LotIce),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Outlined.Business, contentDescription = null, tint = KarsyInk, modifier = Modifier.size(24.dp))
             }
             Column(Modifier.padding(start = 14.dp)) {
-                Text(stringResource(R.string.lots_banner_title), fontFamily = Outfit, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = KarsyInk)
+                Text(stringResource(R.string.lots_banner_title), fontFamily = Outfit, fontSize = KarsyTextSize.HeadlineLarge, fontWeight = FontWeight.Bold, color = KarsyInk)
                 Text(
                     stringResource(R.string.lots_banner_subtitle),
                     fontFamily = DmSans,
-                    fontSize = 11.sp,
+                    fontSize = KarsyTextSize.Caption,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.06.em,
-                    color = KarsyTeal
+                    color = KarsyTealText
                 )
             }
         }
         Text(
             stringResource(R.string.lots_banner_description),
             fontFamily = DmSans,
-            fontSize = 13.sp,
+            fontSize = KarsyTextSize.Body,
             lineHeight = 19.sp,
             color = KarsyMid,
             modifier = Modifier.padding(top = 12.dp)
@@ -228,7 +236,7 @@ private fun LotsBanner() {
 
 @Composable
 private fun LotCard(lot: Lot, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Lg)
     Row(
         Modifier
             .fillMaxWidth()
@@ -250,7 +258,7 @@ private fun LotCard(lot: Lot, onClick: () -> Unit) {
             Text(
                 lot.name,
                 fontFamily = Outfit,
-                fontSize = 16.sp,
+                fontSize = KarsyTextSize.Title,
                 fontWeight = FontWeight.Bold,
                 color = KarsyInk,
                 maxLines = 1,
@@ -259,7 +267,7 @@ private fun LotCard(lot: Lot, onClick: () -> Unit) {
             Text(
                 "${lot.city} · " + pluralStringResource(R.plurals.lots_vehicle_count, lot.vehicleCount, lot.vehicleCount),
                 fontFamily = DmSans,
-                fontSize = 12.sp,
+                fontSize = KarsyTextSize.Small,
                 color = KarsyMid,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -268,7 +276,7 @@ private fun LotCard(lot: Lot, onClick: () -> Unit) {
             if (lot.description.isNotBlank()) Text(
                 rememberTraduccion(lot.description),
                 fontFamily = DmSans,
-                fontSize = 13.sp,
+                fontSize = KarsyTextSize.Body,
                 lineHeight = 18.sp,
                 color = KarsyMid,
                 maxLines = 2,
@@ -324,7 +332,7 @@ fun LotProfileScreen(
                 ) {
                     when {
                         vm.loading && lot == null -> {
-                            item { SkeletonBlock(230.dp, shape = RoundedCornerShape(16.dp)) }
+                            item { SkeletonBlock(230.dp, shape = RoundedCornerShape(KarsyRadius.Lg)) }
                             items(2) { SkeletonCarCard() }
                         }
                         lot == null -> item {
@@ -373,7 +381,7 @@ fun LotProfileScreen(
                                     Text(
                                         stringResource(R.string.lot_inventory_title),
                                         fontFamily = Outfit,
-                                        fontSize = 18.sp,
+                                        fontSize = KarsyTextSize.TitleLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = KarsyInk,
                                         modifier = Modifier.padding(bottom = 10.dp)
@@ -459,7 +467,7 @@ private fun LotIdentityCard(
     onWhatsapp: () -> Unit,
     onDirections: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Lg)
     Column(
         Modifier
             .fillMaxWidth()
@@ -469,6 +477,20 @@ private fun LotIdentityCard(
             .border(1.dp, LotOutline, shape)
             .padding(20.dp)
     ) {
+        // Portada del lote (como el perfil de lote de la web).
+        lot.coverUrl?.let { portada ->
+            AsyncImage(
+                model = portada,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(130.dp)
+                    .clip(RoundedCornerShape(KarsyRadius.Md))
+                    .background(KarsyImagePlaceholder)
+            )
+            Spacer(Modifier.height(16.dp))
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             ZoomableProfileAvatar(
                 name = lot.name,
@@ -484,7 +506,7 @@ private fun LotIdentityCard(
                     Text(
                         lot.name,
                         fontFamily = Outfit,
-                        fontSize = 20.sp,
+                        fontSize = KarsyTextSize.Headline,
                         fontWeight = FontWeight.Bold,
                         color = KarsyInk,
                         maxLines = 1,
@@ -495,14 +517,14 @@ private fun LotIdentityCard(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                     Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = KarsyMid, modifier = Modifier.size(15.dp))
-                    Text(lot.city, fontFamily = DmSans, fontSize = 13.sp, color = KarsyMid, modifier = Modifier.padding(start = 4.dp))
+                    Text(lot.city, fontFamily = DmSans, fontSize = KarsyTextSize.Body, color = KarsyMid, modifier = Modifier.padding(start = 4.dp))
                 }
                 Text(
                     pluralStringResource(R.plurals.home_vehicles_available, lot.vehicleCount, lot.vehicleCount),
                     fontFamily = DmSans,
-                    fontSize = 13.sp,
+                    fontSize = KarsyTextSize.Body,
                     fontWeight = FontWeight.SemiBold,
-                    color = KarsyTeal,
+                    color = KarsyTealText,
                     modifier = Modifier.padding(top = 4.dp)
                 )
             }
@@ -510,11 +532,14 @@ private fun LotIdentityCard(
         if (lot.description.isNotBlank()) Text(
             rememberTraduccion(lot.description),
             fontFamily = DmSans,
-            fontSize = 14.sp,
+            fontSize = KarsyTextSize.BodyLarge,
             lineHeight = 20.sp,
             color = KarsyMid,
             modifier = Modifier.padding(top = 14.dp)
         )
+        // Dirección y horario de atención (como la web).
+        LotInfoRow(stringResource(R.string.lot_address_label), lot.address)
+        LotInfoRow(stringResource(R.string.lot_hours_label), lot.hours.orEmpty())
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
@@ -528,12 +553,22 @@ private fun LotIdentityCard(
     }
 }
 
+/** Etiqueta y valor de la tarjeta del lote (dirección, horario); no se muestra si está vacío. */
+@Composable
+private fun LotInfoRow(label: String, value: String) {
+    if (value.isBlank()) return
+    Column(Modifier.padding(top = 12.dp)) {
+        Text(label.uppercase(), fontFamily = DmSans, fontSize = KarsyTextSize.Caption, fontWeight = FontWeight.Bold, color = KarsyMid)
+        Text(value, fontFamily = DmSans, fontSize = KarsyTextSize.BodyLarge, lineHeight = 20.sp, color = KarsyInk, modifier = Modifier.padding(top = 2.dp))
+    }
+}
+
 @Composable
 private fun ActionPill(icon: ImageVector, text: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
     Row(
         modifier
             .height(40.dp)
-            .clip(RoundedCornerShape(50))
+            .clip(CircleShape)
             .background(LotIce)
             .clickable(enabled = enabled, onClick = onClick)
             .alpha(if (enabled) 1f else 0.4f)
@@ -545,7 +580,7 @@ private fun ActionPill(icon: ImageVector, text: String, enabled: Boolean, onClic
         Text(
             text,
             fontFamily = DmSans,
-            fontSize = 12.sp,
+            fontSize = KarsyTextSize.Small,
             fontWeight = FontWeight.SemiBold,
             color = KarsyInk,
             maxLines = 1,
@@ -559,7 +594,7 @@ private fun ActionPill(icon: ImageVector, text: String, enabled: Boolean, onClic
 
 @Composable
 private fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Md)
     Row(
         modifier
             .fillMaxWidth()
@@ -575,14 +610,14 @@ private fun SearchField(value: String, onChange: (String) -> Unit, placeholder: 
             value = value,
             onValueChange = onChange,
             singleLine = true,
-            textStyle = TextStyle(fontFamily = DmSans, fontSize = 14.sp, color = KarsyInk),
+            textStyle = TextStyle(fontFamily = DmSans, fontSize = KarsyTextSize.BodyLarge, color = KarsyInk),
             cursorBrush = SolidColor(KarsyTeal),
             modifier = Modifier
                 .weight(1f)
                 .padding(start = 10.dp),
             decorationBox = { inner ->
                 Box {
-                    if (value.isEmpty()) Text(placeholder, fontFamily = DmSans, fontSize = 14.sp, color = KarsyMid, maxLines = 1)
+                    if (value.isEmpty()) Text(placeholder, fontFamily = DmSans, fontSize = KarsyTextSize.BodyLarge, color = KarsyMid, maxLines = 1)
                     inner()
                 }
             }
@@ -593,9 +628,10 @@ private fun SearchField(value: String, onChange: (String) -> Unit, placeholder: 
 /** Botón cuadrado del encabezado (mismo estilo que la flecha de regreso). */
 @Composable
 private fun HeaderSquareButton(icon: ImageVector, description: String, onClick: () -> Unit, active: Boolean = false) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Md)
     Box(
         Modifier
+            .minimumInteractiveComponentSize()
             .size(38.dp)
             .clip(shape)
             .background(if (active) LotIce else Color.Transparent)
@@ -610,9 +646,10 @@ private fun HeaderSquareButton(icon: ImageVector, description: String, onClick: 
 /** Botón cuadrado de filtros junto al buscador; turquesa cuando hay filtros aplicados. */
 @Composable
 private fun FilterButton(active: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Md)
     Box(
         Modifier
+            .minimumInteractiveComponentSize()
             .size(46.dp)
             .clip(shape)
             .background(if (active) LotIce else KarsySurface)
@@ -650,14 +687,14 @@ private fun EmptyMessage(text: String, icon: ImageVector, action: String? = null
         Text(
             text,
             fontFamily = DmSans,
-            fontSize = 14.sp,
+            fontSize = KarsyTextSize.BodyLarge,
             lineHeight = 20.sp,
             color = KarsyMid,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 14.dp)
         )
         if (action != null) OutlinedButton(onClick = onAction, modifier = Modifier.padding(top = 12.dp)) {
-            Text(action, fontFamily = DmSans, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = KarsyInk)
+            Text(action, fontFamily = DmSans, fontSize = KarsyTextSize.Body, fontWeight = FontWeight.SemiBold, color = KarsyInk)
         }
     }
 }

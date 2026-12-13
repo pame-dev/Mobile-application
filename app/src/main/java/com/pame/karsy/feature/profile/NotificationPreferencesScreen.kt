@@ -1,6 +1,6 @@
 package com.pame.karsy.feature.profile
 
-import android.widget.Toast
+import com.pame.karsy.core.components.AvisoKarsy
 import com.pame.karsy.core.components.KarsyPullToRefresh
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -28,7 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,6 +41,7 @@ import com.pame.karsy.core.theme.KarsyBg
 import com.pame.karsy.core.theme.KarsyCharcoal
 import com.pame.karsy.core.theme.KarsyMid
 import com.pame.karsy.core.theme.KarsyTeal
+import com.pame.karsy.core.theme.KarsyTextSize
 import com.pame.karsy.core.theme.KarsyWhite
 import com.pame.karsy.core.util.safeCall
 import com.pame.karsy.data.remote.PreferenciasAvisosDto
@@ -54,11 +54,17 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun NotificationPreferencesScreen(onBack: () -> Unit) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var prefs by remember { mutableStateOf<PreferenciasAvisosDto?>(null) }
+    /**
+     * Falló la primera carga: no se muestran interruptores con valores por defecto, porque al
+     * tocar uno se guardarían encima de las preferencias reales.
+     */
+    var errorCarga by remember { mutableStateOf<String?>(null) }
     suspend fun load() {
-        prefs = safeCall { NotificationRepository.preferences() }.getOrDefault(prefs ?: PreferenciasAvisosDto())
+        safeCall { NotificationRepository.preferences() }
+            .onSuccess { prefs = it; errorCarga = null }
+            .onFailure { if (prefs == null) errorCarga = it.mensajeUsuario() else AvisoKarsy.mostrar(it.mensajeUsuario(), error = true) }
     }
     LaunchedEffect(Unit) { load() }
 
@@ -69,7 +75,7 @@ fun NotificationPreferencesScreen(onBack: () -> Unit) {
         scope.launch {
             safeCall { NotificationRepository.savePreferences(nuevo) }.onFailure {
                 prefs = antes
-                Toast.makeText(context, it.mensajeUsuario(), Toast.LENGTH_LONG).show()
+                AvisoKarsy.mostrar(it.mensajeUsuario(), error = true)
             }
         }
     }
@@ -94,6 +100,10 @@ fun NotificationPreferencesScreen(onBack: () -> Unit) {
                 .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 40.dp)
         ) {
             val p = prefs
+            errorCarga?.takeIf { p == null }?.let { msg ->
+                ProfileLoadError(msg) { errorCarga = null; scope.launch { load() } }
+                return@Column
+            }
             ProfileCard {
                 if (p == null) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) { repeat(4) { SkeletonListRow() } }
@@ -113,7 +123,7 @@ fun NotificationPreferencesScreen(onBack: () -> Unit) {
             Text(
                 stringResource(R.string.notif_prefs_footer),
                 fontFamily = DmSans,
-                fontSize = 12.sp,
+                fontSize = KarsyTextSize.Small,
                 lineHeight = 17.sp,
                 color = KarsyMid,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -132,9 +142,9 @@ private fun PrefRow(@StringRes title: Int, @StringRes desc: Int, checked: Boolea
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(title), fontFamily = DmSans, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = KarsyCharcoal)
+            Text(stringResource(title), fontFamily = DmSans, fontSize = KarsyTextSize.BodyLarge, fontWeight = FontWeight.SemiBold, color = KarsyCharcoal)
             Spacer(Modifier.height(2.dp))
-            Text(stringResource(desc), fontFamily = DmSans, fontSize = 12.sp, lineHeight = 17.sp, color = KarsyMid)
+            Text(stringResource(desc), fontFamily = DmSans, fontSize = KarsyTextSize.Small, lineHeight = 17.sp, color = KarsyMid)
         }
         Spacer(Modifier.width(12.dp))
         Switch(

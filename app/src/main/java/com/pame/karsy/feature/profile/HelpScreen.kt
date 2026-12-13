@@ -2,7 +2,6 @@ package com.pame.karsy.feature.profile
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -28,8 +27,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,15 +45,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import com.pame.karsy.R
+import com.pame.karsy.core.components.AvisoKarsy
 import com.pame.karsy.core.components.SubHeader
+import com.pame.karsy.core.session.SessionManager
 import com.pame.karsy.core.theme.DmSans
 import com.pame.karsy.core.theme.KarsyBg
 import com.pame.karsy.core.theme.KarsyCharcoal
 import com.pame.karsy.core.theme.KarsyInk
 import com.pame.karsy.core.theme.KarsyMid
-import com.pame.karsy.core.theme.KarsyTeal
+import com.pame.karsy.core.theme.KarsyRadius
+import com.pame.karsy.core.theme.KarsyTealText
+import com.pame.karsy.core.theme.KarsyTextSize
 import com.pame.karsy.core.theme.KarsyWhite
 import com.pame.karsy.core.theme.Outfit
+import com.pame.karsy.core.util.safeCall
+import com.pame.karsy.data.repository.CarRepository
 
 /** Correo de soporte de Karsy (también en la página Ayuda de la web). */
 private const val CORREO_SOPORTE = "karsypi5@gmail.com"
@@ -94,30 +101,38 @@ fun HelpScreen(onBack: () -> Unit) {
                 .navigationBarsPadding()
                 .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 40.dp)
         ) {
-            Text(stringResource(R.string.help_sub), fontFamily = DmSans, fontSize = 14.sp, color = KarsyMid)
+            Text(stringResource(R.string.help_sub), fontFamily = DmSans, fontSize = KarsyTextSize.BodyLarge, color = KarsyMid)
             Spacer(Modifier.height(14.dp))
             ProfileCard {
+                // Días que dura un destacado (los cambia el admin). Sin sesión no se pueden leer: 30, los de
+                // siempre (igual que la web).
+                var dias by remember { mutableIntStateOf(30) }
+                LaunchedEffect(Unit) {
+                    if (SessionManager.userId != null) {
+                        safeCall { CarRepository.datosPagoDestacado() }.getOrNull()?.let { dias = it.dias }
+                    }
+                }
                 PREGUNTAS.forEachIndexed { i, (pregunta, respuesta) ->
                     if (i > 0) RowDivider()
-                    Pregunta(pregunta, respuesta, abierta == i) { abierta = if (abierta == i) -1 else i }
+                    Pregunta(pregunta, respuesta, abierta == i, dias) { abierta = if (abierta == i) -1 else i }
                 }
             }
             Spacer(Modifier.height(16.dp))
             ProfileCard {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.help_contact_title), fontFamily = Outfit, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = KarsyInk)
-                    Text(stringResource(R.string.help_contact_desc), fontFamily = DmSans, fontSize = 14.sp, lineHeight = 20.sp, color = KarsyCharcoal)
+                    Text(stringResource(R.string.help_contact_title), fontFamily = Outfit, fontSize = KarsyTextSize.Title, fontWeight = FontWeight.Bold, color = KarsyInk)
+                    Text(stringResource(R.string.help_contact_desc), fontFamily = DmSans, fontSize = KarsyTextSize.BodyLarge, lineHeight = 20.sp, color = KarsyCharcoal)
                     Button(
                         onClick = {
                             try {
                                 context.startActivity(Intent(Intent.ACTION_SENDTO, "mailto:$CORREO_SOPORTE".toUri()))
                             } catch (e: ActivityNotFoundException) {
                                 // Sin app de correo: se muestra la dirección para copiarla a mano.
-                                Toast.makeText(context, CORREO_SOPORTE, Toast.LENGTH_LONG).show()
+                                AvisoKarsy.mostrar(CORREO_SOPORTE)
                             }
                         },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = KarsyTeal, contentColor = KarsyWhite),
+                        shape = RoundedCornerShape(KarsyRadius.Md),
+                        colors = ButtonDefaults.buttonColors(containerColor = KarsyTealText, contentColor = KarsyWhite),
                         modifier = Modifier.padding(top = 4.dp)
                     ) {
                         Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -131,7 +146,7 @@ fun HelpScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun Pregunta(@StringRes pregunta: Int, @StringRes respuesta: Int, abierta: Boolean, onToggle: () -> Unit) {
+private fun Pregunta(@StringRes pregunta: Int, @StringRes respuesta: Int, abierta: Boolean, dias: Int, onToggle: () -> Unit) {
     // El lector de pantalla anuncia si se abre o se cierra la respuesta.
     val accion = stringResource(if (abierta) R.string.help_hide_answer else R.string.help_show_answer)
     Column(
@@ -144,7 +159,7 @@ private fun Pregunta(@StringRes pregunta: Int, @StringRes respuesta: Int, abiert
             Text(
                 stringResource(pregunta),
                 fontFamily = DmSans,
-                fontSize = 15.sp,
+                fontSize = KarsyTextSize.Subtitle,
                 fontWeight = FontWeight.SemiBold,
                 color = KarsyInk,
                 modifier = Modifier.weight(1f)
@@ -160,9 +175,10 @@ private fun Pregunta(@StringRes pregunta: Int, @StringRes respuesta: Int, abiert
         }
         AnimatedVisibility(visible = abierta) {
             Text(
-                stringResource(respuesta),
+                // Solo la respuesta del destacado lleva los días (%1${'$'}d).
+                if (respuesta == R.string.help_a_featured) stringResource(respuesta, dias) else stringResource(respuesta),
                 fontFamily = DmSans,
-                fontSize = 14.sp,
+                fontSize = KarsyTextSize.BodyLarge,
                 lineHeight = 21.sp,
                 color = KarsyCharcoal,
                 modifier = Modifier.padding(top = 10.dp)

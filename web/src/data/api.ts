@@ -45,11 +45,13 @@ export function toCar(a: AnuncioRow): Car {
     brandId: a.id_marca,
     modelId: a.id_modelo,
     bodyType: a.carroceria ?? '',
+    bodyTypeId: a.id_carroceria,
     publishedAt: a.fecha_primera_publicacion ?? a.fecha_creacion,
     city: [a.municipio_ubicacion, a.estado_ubicacion].filter(Boolean).join(', '),
     estado: a.estado_ubicacion ?? '',
     municipio: a.municipio_ubicacion ?? '',
     condition: a.condicion_vehiculo ?? null,
+    ownerVerified: a.propietario_verificado === true,
   }
 }
 
@@ -155,6 +157,9 @@ export async function carsByIds(ids: number[]): Promise<Car[]> {
 
 /** Catálogos con "Otros" al final de cada lista (igual que CatalogRepository). */
 let catalogCache: Promise<Catalogs> | null = null
+/** Los catálogos ya descargados, sin esperar (null si todavía no se piden o no llegan). */
+let catalogosListos: Catalogs | null = null
+export const catalogosEnMemoria = (): Catalogs | null => catalogosListos
 export function catalogs(): Promise<Catalogs> {
   catalogCache ??= (async () => {
     const otrosAlFinal = <T extends { esOtro: boolean }>(l: T[]) => [...l].sort((a, b) => Number(a.esOtro) - Number(b.esOtro))
@@ -183,7 +188,7 @@ export function catalogs(): Promise<Catalogs> {
       carrocerias: items(carrocerias, 'id_carroceria', 'nombre_carroceria'),
     }
   })()
-  catalogCache.catch(() => (catalogCache = null))
+  catalogCache.then((c) => (catalogosListos = c)).catch(() => (catalogCache = null))
   return catalogCache
 }
 
@@ -210,16 +215,23 @@ export async function favoriteCars(userId: string): Promise<Car[]> {
   const rows = check(
     await supabase.from('favoritos').select('id_publicacion').eq('id_cuenta', userId).order('fecha_guardado', { ascending: false }),
   ) as { id_publicacion: number }[]
-  return (await carsByIds(rows.map((r) => r.id_publicacion))).filter(sigueDisponible)
+  return (await carsByIds(rows.map((r) => r.id_publicacion))).filter(seVeEnFavoritos)
 }
 
 /**
- * Favoritos e historial solo muestran los autos que siguen a la venta (activos): no las
+ * El historial solo muestra los autos que siguen a la venta (activos): no las
  * vendidas (esas quedan en el perfil del vendedor), pausadas, deshabilitadas, en revisión ni
  * rechazadas, aunque las haya abierto el dueño o el admin. No se borran: si se reactivan,
  * vuelven a aparecer. Igual que la app.
  */
 export const sigueDisponible = (car: Car) => car.status === 'Activo'
+
+/**
+ * Favoritos sí muestra los que ya no están a la venta (vendidos, pausados y, para el equipo,
+ * deshabilitados): la tarjeta los marca "Vendido"/"No disponible" con el botón para quitarlos.
+ * Las que no se pueden leer ya no llegan aquí. En revisión o rechazadas no se muestran.
+ */
+export const seVeEnFavoritos = (car: Car) => car.status !== 'Pendiente' && car.status !== 'Rechazado'
 
 export async function setFavorite(userId: string, id: number, favorite: boolean): Promise<void> {
   if (favorite) check(await supabase.from('favoritos').insert({ id_cuenta: userId, id_publicacion: id }))
@@ -247,19 +259,23 @@ export async function reportListing(id: number, userId: string, tipo: 'publicaci
   }
 }
 
-/** Datos de contacto del vendedor (función contacto_vendedor); con sesión registra el contacto. */
 /** Si la cuenta tiene la insignia de verificado (cuentas.verificado); la ve cualquiera. */
 export async function cuentaVerificada(id: string): Promise<boolean> {
   const c = check(await supabase.from('cuentas').select('verificado').eq('id_cuenta', id).maybeSingle()) as { verificado: boolean | null } | null
   return c?.verificado === true
 }
 
-export async function sellerContact(id: number, userId: string | null): Promise<SellerContact | null> {
-  const data = check(await supabase.rpc('contacto_vendedor', { p_id_publicacion: id })) as SellerContact | null
-  if (data && userId) {
-    await supabase.from('interacciones_publicacion').insert({ id_publicacion: id, id_cuenta: userId, tipo_interaccion: 'contactar' })
-  }
-  return data
+/** Datos de contacto del vendedor. Verlos no cuenta como contacto: ver [registrarContacto]. */
+export async function sellerContact(id: number): Promise<SellerContact | null> {
+  return check(await supabase.rpc('contacto_vendedor', { p_id_publicacion: id })) as SellerContact | null
+}
+
+/**
+ * Cuenta un contacto al tocar WhatsApp o Llamar. La base de datos guarda como máximo uno por
+ * persona y auto al día (y nunca los del dueño), así que repetir el toque no infla el número.
+ */
+export async function registrarContacto(id: number, userId: string): Promise<void> {
+  await supabase.from('interacciones_publicacion').insert({ id_publicacion: id, id_cuenta: userId, tipo_interaccion: 'contactar' })
 }
 
 // ── Lotes y vendedores (LotRepository) ──────────────────────────────────────
@@ -313,7 +329,8 @@ function toLot(c: CuentaRow, p: PerfilLoteRow | undefined, vehicleCount: number)
 }
 
 /**
- * Lotes con cuenta activa, de los que tienen más vehículos a los que tienen menos.
+ * Lotes con cuenta activa y al menos un vehículo publicado, de los que tienen más vehículos
+ * a los que tienen menos (igual que LotRepository.lots() en la app).
  * No incluye el lote de la cuenta en sesión: el directorio es para ver a los demás.
  */
 export async function lots(selfId: string | null): Promise<Lot[]> {
@@ -328,6 +345,7 @@ export async function lots(selfId: string | null): Promise<Lot[]> {
   return (check(cuentas) as CuentaRow[])
     .filter((c) => c.id_cuenta !== selfId)
     .map((c) => toLot(c, porId.get(c.id_cuenta), conteo.get(c.id_cuenta) ?? 0))
+    .filter((l) => l.vehicleCount > 0)
     .sort((a, b) => b.vehicleCount - a.vehicleCount || a.name.localeCompare(b.name, 'es'))
 }
 

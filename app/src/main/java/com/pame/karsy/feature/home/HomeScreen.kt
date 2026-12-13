@@ -1,8 +1,9 @@
 package com.pame.karsy.feature.home
 
+import com.pame.karsy.core.components.CargandoBloqueo
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.layout.FlowRow
-import android.widget.Toast
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.DisposableEffect
 import android.content.ContextWrapper
@@ -23,6 +24,11 @@ import com.pame.karsy.core.location.Lugar
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.pame.karsy.core.theme.KarsyRadius
+import com.pame.karsy.core.theme.KarsyTealText
+import com.pame.karsy.core.theme.KarsyTextSize
 import com.pame.karsy.core.util.Catalogo
 import com.pame.karsy.core.util.Formato
 import androidx.compose.foundation.background
@@ -33,7 +39,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -68,10 +73,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.SpaceDashboard
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -95,8 +100,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.pluralStringResource
-import com.pame.karsy.feature.profile.UnreadBadge
-import com.pame.karsy.feature.profile.rememberUnreadNotifications
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -110,6 +113,8 @@ import com.pame.karsy.R
 import com.pame.karsy.core.components.KarsyPullToRefresh
 import com.pame.karsy.core.navigation.HideBottomBarWhile
 import com.pame.karsy.core.navigation.LocalBottomBarSpace
+import com.pame.karsy.core.navigation.LocalMenuCuenta
+import com.pame.karsy.core.navigation.PuntitoPerfil
 import com.pame.karsy.core.components.SkeletonCarCard
 import com.pame.karsy.core.components.KarsyBrand
 import com.pame.karsy.core.components.RegisterToast
@@ -140,12 +145,12 @@ private val HomeListBg: Color get() = if (Tema.oscuro) KarsyBg else Color(0xFFE9
 fun HomeScreen(
     userMode: UserMode,
     onCarClick: (Long) -> Unit,
-    onNotifications: () -> Unit,
-    onAdminPanel: () -> Unit,
     onRegister: () -> Unit,
     onLogin: () -> Unit,
     vm: HomeViewModel = viewModel(),
 ) {
+    // Mientras guarda o envía, no deja tocar nada más (evita errores por acciones a medias).
+    CargandoBloqueo(vm.guardandoBusqueda)
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var toastMsg by remember { mutableStateOf<String?>(null) }
     /**
@@ -231,8 +236,6 @@ fun HomeScreen(
                     menuOpen = false
                     onLogin()
                 },
-                onNotifications = onNotifications,
-                onAdminPanel = onAdminPanel,
                 heroHeightPx = heroHeightPx,
                 onHeight = { headerHeightPx = it }
             )
@@ -372,7 +375,7 @@ fun HomeScreen(
                             // Con filtros activos (y sesión): guardarlos para recibir alertas de autos nuevos.
                             if (userMode.isLoggedIn && vm.busquedaParaGuardar != null) {
                                 SaveSearchChip(guardando = vm.guardandoBusqueda) {
-                                    vm.guardarBusqueda { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+                                    vm.guardarBusqueda()
                                 }
                             }
                         }
@@ -448,16 +451,16 @@ private fun EmptyMessage(text: String, action: String?, onAction: () -> Unit) {
             .padding(horizontal = 24.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(text, fontFamily = DmSans, fontSize = 14.sp, color = KarsyMid, textAlign = TextAlign.Center)
+        Text(text, fontFamily = DmSans, fontSize = KarsyTextSize.BodyLarge, color = KarsyMid, textAlign = TextAlign.Center)
         if (action != null) {
             OutlinedButton(
                 onClick = onAction,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(KarsyRadius.Md),
                 border = BorderStroke(1.5.dp, KarsyBorder),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = KarsyInk),
                 modifier = Modifier.padding(top = 12.dp)
             ) {
-                Text(action, fontFamily = DmSans, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(action, fontFamily = DmSans, fontSize = KarsyTextSize.Body, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -475,14 +478,11 @@ internal fun HomeHeader(
     menuOpen: Boolean,
     onToggleMenu: () -> Unit,
     onLogin: () -> Unit,
-    onNotifications: () -> Unit,
-    onAdminPanel: () -> Unit,
     /** Alto del banner de abajo, para continuar el mismo degradado. */
     heroHeightPx: Float,
     onHeight: (Float) -> Unit,
 ) {
     val p = heroPalette()
-    val sinLeer = rememberUnreadNotifications(enabled = userMode.isLoggedIn)
     // Pinta la parte de arriba del degradado que sigue en el banner: sin línea ni corte entre ambos.
     Column(
         Modifier
@@ -502,37 +502,47 @@ internal fun HomeHeader(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             KarsyBrand(color = p.headerContent)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                when {
-                    !userMode.isLoggedIn -> Button(
-                        onClick = onLogin,
-                        shape = RoundedCornerShape(10.dp),
-                        // Turquesa: sobre el azul del encabezado un botón azul no se vería.
-                        colors = ButtonDefaults.buttonColors(containerColor = KarsyTeal, contentColor = KarsyWhite),
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-                        modifier = Modifier.height(38.dp)
-                    ) {
-                        Text(stringResource(R.string.home_login), fontFamily = Outfit, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    else -> {
-                        if (SessionManager.hasPanel) {
-                            HeaderIconButton(p, onClick = onAdminPanel) {
-                                Icon(Icons.Outlined.SpaceDashboard, contentDescription = stringResource(R.string.home_admin_panel), tint = p.headerContent, modifier = Modifier.size(18.dp))
-                            }
+            // Puede encogerse: con letra grande del sistema o pantallas angostas, "Iniciar sesión" cede
+            // espacio (se acorta con "…") en lugar de empujar el logo.
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f, fill = false).padding(start = 8.dp)
+            ) {
+                // Visitante: "Iniciar sesión" a un lado del Perfil (igual que antes, ahora junto a él).
+                if (!userMode.isLoggedIn) Button(
+                    onClick = onLogin,
+                    shape = RoundedCornerShape(KarsyRadius.Md),
+                    // Turquesa: sobre el azul del encabezado un botón azul no se vería.
+                    colors = ButtonDefaults.buttonColors(containerColor = KarsyTealText, contentColor = KarsyWhite),
+                    // Un poco más compacto que antes para que quepa junto a Perfil y Filtro en 360 dp.
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.height(38.dp).weight(1f, fill = false)
+                ) {
+                    Text(
+                        stringResource(R.string.home_login),
+                        fontFamily = Outfit,
+                        fontSize = KarsyTextSize.Small,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                // Perfil (antes en la barra inferior): mismo botón que el filtro. El menú de la cuenta
+                // se ancla a este Box y se abre hacia abajo. Solo con sesión (null para el visitante).
+                LocalMenuCuenta.current?.let { cuenta ->
+                    Box {
+                        HeaderIconButton(p, onClick = cuenta.alternar, active = cuenta.abierto) {
+                            Icon(
+                                Icons.Outlined.Person,
+                                contentDescription = if (cuenta.puntito) stringResource(R.string.nav_profile_pending_cd, stringResource(R.string.nav_profile))
+                                else stringResource(R.string.nav_profile),
+                                tint = if (cuenta.abierto) KarsyTeal else p.headerContent,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
-                        // Número de avisos sin leer, como en la web.
-                        Box {
-                            HeaderIconButton(p, onClick = onNotifications) {
-                                Icon(
-                                    Icons.Outlined.Notifications,
-                                    contentDescription = if (sinLeer > 0) pluralStringResource(R.plurals.admin2_notifications_unread, sinLeer, sinLeer)
-                                    else stringResource(R.string.home_notifications),
-                                    tint = p.headerContent,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            UnreadBadge(sinLeer)
-                        }
+                        if (cuenta.puntito) PuntitoPerfil()
+                        cuenta.menu()
                     }
                 }
                 HeaderIconButton(p, onClick = onToggleMenu, active = menuOpen) {
@@ -549,9 +559,10 @@ internal fun HomeHeader(
 
 @Composable
 private fun HeaderIconButton(p: HeroPalette, onClick: () -> Unit, active: Boolean = false, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Md)
     Box(
         Modifier
+            .minimumInteractiveComponentSize()
             .size(38.dp)
             .clip(shape)
             // Botones translúcidos sobre el degradado del encabezado.
@@ -596,7 +607,7 @@ private fun HeroSection(
                 Text(
                     stringResource(R.string.home_hero_tagline),
                     fontFamily = DmSans,
-                    fontSize = 11.sp,
+                    fontSize = KarsyTextSize.Caption,
                     fontWeight = FontWeight.SemiBold,
                     color = p.tagline,
                     letterSpacing = 0.1.em,
@@ -606,7 +617,7 @@ private fun HeroSection(
             Text(
                 stringResource(R.string.home_hero_title),
                 fontFamily = Outfit,
-                fontSize = 32.sp,
+                fontSize = KarsyTextSize.Hero,
                 lineHeight = 37.sp,
                 fontWeight = FontWeight.Bold,
                 color = p.title,
@@ -617,7 +628,7 @@ private fun HeroSection(
             Text(
                 stringResource(R.string.home_hero_subtitle),
                 fontFamily = DmSans,
-                fontSize = 14.sp,
+                fontSize = KarsyTextSize.BodyLarge,
                 lineHeight = 22.sp,
                 color = p.subtitle,
                 textAlign = TextAlign.Center,
@@ -636,13 +647,13 @@ private fun HeroSection(
                         Text(
                             texto,
                             fontFamily = DmSans,
-                            fontSize = 13.sp,
+                            fontSize = KarsyTextSize.Body,
                             color = p.searchText,
                             maxLines = 1,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(CircleShape)
                                 .background(p.searchBg)
-                                .border(1.dp, p.searchBorder, RoundedCornerShape(50))
+                                .border(1.dp, p.searchBorder, CircleShape)
                                 .clickable(role = Role.Button) { onSugerencia(texto) }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         )
@@ -656,8 +667,8 @@ private fun HeroSection(
                 stats.forEach { (num, lbl) ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         // Números en turquesa en ambos temas (identidad de la marca).
-                        Text(num, fontFamily = Outfit, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = p.statNumber)
-                        Text(lbl, fontFamily = DmSans, fontSize = 12.sp, color = p.statLabel)
+                        Text(num, fontFamily = Outfit, fontSize = KarsyTextSize.HeadlineLarge, fontWeight = FontWeight.Bold, color = p.statNumber)
+                        Text(lbl, fontFamily = DmSans, fontSize = KarsyTextSize.Small, color = p.statLabel)
                     }
                 }
             }
@@ -718,13 +729,13 @@ private data class HeroPalette(
 )
 
 /**
- * Claro: azul marino profundo a azul petróleo, textos blancos, buscador translúcido
- * y "Buscar" en turquesa.
+ * Claro: azul marino profundo a azul petróleo, textos blancos, buscador blanco
+ * y "Buscar" en turquesa (como la web).
  * Oscuro: azul marino a noche oscura, contadores turquesa y buscador oscuro.
  * El encabezado comparte el degradado del banner (ver heroBrush).
  */
 private fun heroPalette(): HeroPalette = if (Tema.oscuro) HeroPalette(
-    gradientStart = Color(0xFF0D2B45),
+    gradientStart = KarsyNavyDeep,
     gradientEnd = Color(0xFF081726),
     tagline = KarsyTeal,
     title = Color.White,
@@ -742,60 +753,65 @@ private fun heroPalette(): HeroPalette = if (Tema.oscuro) HeroPalette(
     headerButtonBorder = Color.White.copy(alpha = 0.22f),
 ) else HeroPalette(
     // Azul marino profundo a azul petróleo.
-    gradientStart = Color(0xFF0D2B45),
+    gradientStart = KarsyNavyDeep,
     gradientEnd = Color(0xFF123B4E),
     tagline = KarsyTeal,
     title = Color.White,
     subtitle = Color(0xFFE2F1F8).copy(alpha = 0.85f),
     statNumber = Color.White,
     statLabel = Color(0xFFE2F1F8).copy(alpha = 0.75f),
-    // Buscador translúcido sobre el fondo oscuro.
-    searchBg = Color.White.copy(alpha = 0.08f),
-    searchBorder = Color.White.copy(alpha = 0.18f),
-    searchText = Color.White,
-    searchHint = Color.White.copy(alpha = 0.55f),
-    searchButton = KarsyTeal,
+    // Tema claro: buscador blanco (como la web); botón KarsyTealText por contraste.
+    searchBg = Color.White,
+    searchBorder = Color.White,
+    searchText = KarsyInk,
+    searchHint = KarsyMid,
+    searchButton = KarsyTealText,
     headerContent = Color.White,
     headerButtonBg = Color.White.copy(alpha = 0.10f),
     headerButtonActiveBg = Color.White.copy(alpha = 0.18f),
     headerButtonBorder = Color.White.copy(alpha = 0.22f),
 )
 
-/** Filtra mientras se escribe; "Buscar" (o la tecla del teclado) baja a los resultados. */
+/**
+ * Filtra mientras se escribe; "Buscar" (o la tecla del teclado) baja a los resultados.
+ * Una sola barra redonda con lupa y el botón redondo adentro, igual que la web en celular.
+ */
 @Composable
 private fun HeroSearch(query: String, onQueryChange: (String) -> Unit, onSearch: () -> Unit, p: HeroPalette) {
-    val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .clip(shape)
+            .height(56.dp)
+            .shadow(10.dp, CircleShape)
+            .clip(CircleShape)
             .background(p.searchBg)
-            .border(1.dp, p.searchBorder, shape),
+            .border(1.dp, p.searchBorder, CircleShape)
+            .padding(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Icon(Icons.Rounded.Search, contentDescription = null, tint = p.searchHint, modifier = Modifier.padding(start = 10.dp).size(20.dp))
         BasicTextField(
             value = query,
             onValueChange = onQueryChange,
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-            textStyle = TextStyle(fontFamily = DmSans, fontSize = 14.sp, color = p.searchText),
+            textStyle = TextStyle(fontFamily = DmSans, fontSize = KarsyTextSize.BodyLarge, color = p.searchText),
             cursorBrush = SolidColor(KarsyTeal),
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 10.dp),
             decorationBox = { inner ->
                 Box {
                     if (query.isEmpty()) {
-                        Text(stringResource(R.string.home_search_placeholder), fontFamily = DmSans, fontSize = 14.sp, color = p.searchHint, maxLines = 1)
+                        Text(stringResource(R.string.home_search_placeholder), fontFamily = DmSans, fontSize = KarsyTextSize.BodyLarge, color = p.searchHint, maxLines = 1)
                     }
                     inner()
                 }
             }
         )
         if (query.isNotEmpty()) {
-            IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = { onQueryChange("") }, modifier = Modifier.minimumInteractiveComponentSize().size(40.dp)) {
                 Icon(
                     Icons.Rounded.Close,
                     contentDescription = stringResource(R.string.home_search_clear),
@@ -804,22 +820,24 @@ private fun HeroSearch(query: String, onQueryChange: (String) -> Unit, onSearch:
                 )
             }
         }
+        val buscar = stringResource(R.string.home_search)
         Box(
             Modifier
-                .fillMaxHeight()
+                .size(48.dp)
+                .clip(CircleShape)
                 .background(p.searchButton)
-                .clickable(onClick = onSearch)
-                .padding(horizontal = 18.dp),
+                .clickable(role = Role.Button, onClick = onSearch)
+                .semantics { contentDescription = buscar },
             contentAlignment = Alignment.Center
         ) {
-            Text(stringResource(R.string.home_search), fontFamily = Outfit, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = KarsyWhite)
+            Icon(Icons.Rounded.Search, contentDescription = null, tint = KarsyWhite, modifier = Modifier.size(20.dp))
         }
     }
 }
 
 @Composable
 private fun VisitorBanner(onRegister: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Lg)
     Column(
         modifier
             .fillMaxWidth()
@@ -830,13 +848,13 @@ private fun VisitorBanner(onRegister: () -> Unit, modifier: Modifier = Modifier)
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("👀", fontSize = 22.sp)
+            Text("👀", fontSize = KarsyTextSize.HeadlineLarge)
             Column {
-                Text(stringResource(R.string.home_visitor_title), fontFamily = Outfit, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = KarsyInk)
+                Text(stringResource(R.string.home_visitor_title), fontFamily = Outfit, fontSize = KarsyTextSize.Subtitle, fontWeight = FontWeight.Bold, color = KarsyInk)
                 Text(
                     stringResource(R.string.home_visitor_message),
                     fontFamily = DmSans,
-                    fontSize = 13.sp,
+                    fontSize = KarsyTextSize.Body,
                     lineHeight = 18.sp,
                     color = KarsyTextSecondary
                 )
@@ -844,12 +862,12 @@ private fun VisitorBanner(onRegister: () -> Unit, modifier: Modifier = Modifier)
         }
         Button(
             onClick = onRegister,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(KarsyRadius.Md),
             colors = ButtonDefaults.buttonColors(containerColor = KarsyNavy, contentColor = KarsyWhite),
             contentPadding = PaddingValues(horizontal = 22.dp, vertical = 9.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(stringResource(R.string.home_create_account_free), fontFamily = Outfit, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.home_create_account_free), fontFamily = Outfit, fontSize = KarsyTextSize.BodyLarge, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -867,8 +885,8 @@ private fun SectionHeader(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontFamily = Outfit, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = KarsyInk, letterSpacing = (-0.01).em)
-            Text(subtitle, fontFamily = DmSans, fontSize = 13.sp, color = KarsyMid, modifier = Modifier.padding(top = 4.dp))
+            Text(title, fontFamily = Outfit, fontSize = KarsyTextSize.HeadlineLarge, fontWeight = FontWeight.Bold, color = KarsyInk, letterSpacing = (-0.01).em)
+            Text(subtitle, fontFamily = DmSans, fontSize = KarsyTextSize.Body, color = KarsyMid, modifier = Modifier.padding(top = 4.dp))
         }
         action()
     }
@@ -937,7 +955,7 @@ private fun NearMeChip(
     modifier: Modifier = Modifier,
 ) {
     val activo = lugar != null
-    val shape = RoundedCornerShape(999.dp)
+    val shape = CircleShape
     Row(modifier) {
         Text(
             when {
@@ -949,7 +967,7 @@ private fun NearMeChip(
                 else -> stringResource(R.string.home_near_me)
             },
             fontFamily = DmSans,
-            fontSize = 13.sp,
+            fontSize = KarsyTextSize.Body,
             fontWeight = FontWeight.SemiBold,
             color = if (activo) KarsyWhite else KarsyInk,
             maxLines = 1,
@@ -980,14 +998,14 @@ private fun ElegirLugarSheet(onElegir: (Lugar) -> Unit, onDismiss: () -> Unit) {
             Text(
                 stringResource(R.string.home_near_me_pick_title),
                 fontFamily = Outfit,
-                fontSize = 20.sp,
+                fontSize = KarsyTextSize.Headline,
                 fontWeight = FontWeight.Bold,
                 color = KarsyInk
             )
             Text(
                 stringResource(R.string.home_near_me_pick_subtitle),
                 fontFamily = DmSans,
-                fontSize = 13.sp,
+                fontSize = KarsyTextSize.Body,
                 color = KarsyTextSecondary,
                 modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)
             )
@@ -1014,7 +1032,7 @@ private fun ElegirLugarSheet(onElegir: (Lugar) -> Unit, onDismiss: () -> Unit) {
  */
 @Composable
 private fun ActiveFilterChip(texto: String, destacado: Boolean = true, accion: String? = null, onQuitar: () -> Unit) {
-    val shape = RoundedCornerShape(999.dp)
+    val shape = CircleShape
     val quitar = accion ?: stringResource(R.string.home_remove_filter, texto)
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1028,7 +1046,7 @@ private fun ActiveFilterChip(texto: String, destacado: Boolean = true, accion: S
         Text(
             texto,
             fontFamily = DmSans,
-            fontSize = 13.sp,
+            fontSize = KarsyTextSize.Body,
             fontWeight = FontWeight.SemiBold,
             color = if (destacado) KarsyWhite else KarsyInk,
             maxLines = 1
@@ -1040,13 +1058,13 @@ private fun ActiveFilterChip(texto: String, destacado: Boolean = true, accion: S
 /** "🔔 Avisarme de nuevos": guarda los filtros activos como búsqueda con alerta. */
 @Composable
 private fun SaveSearchChip(guardando: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(999.dp)
+    val shape = CircleShape
     Text(
         stringResource(if (guardando) R.string.saved_search_saving else R.string.saved_search_save),
         fontFamily = DmSans,
-        fontSize = 13.sp,
+        fontSize = KarsyTextSize.Body,
         fontWeight = FontWeight.SemiBold,
-        color = KarsyTeal,
+        color = KarsyTealText,
         maxLines = 1,
         modifier = Modifier
             .clip(shape)

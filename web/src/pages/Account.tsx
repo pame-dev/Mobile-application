@@ -5,7 +5,7 @@ import { Bandera } from '../components/Bandera'
 import { ConfirmModal } from '../components/Confirm'
 import { Icon, type IconName } from '../components/Icon'
 import { LogoutModal } from '../components/TopNav'
-import { VolverButton } from '../components/VolverButton'
+import { hayPantallaAnterior, VolverButton } from '../components/VolverButton'
 import { ModalHead, useUi } from '../components/Ui'
 import { Traducido } from '../components/Traducido'
 import {
@@ -13,7 +13,6 @@ import {
   markAllRead,
   notificationPreferences,
   notifications,
-  PREFERENCIAS_POR_DEFECTO,
   saveNotificationPreferences,
   signOutEverywhere,
   type Notificacion,
@@ -30,6 +29,7 @@ import { haceCuanto } from '../lib/format'
 import { aplicarTema, guardarTemaEnCuenta, temaGuardado, type Tema } from '../lib/tema'
 import { useRecargar } from '../lib/tiempoReal'
 import { useSession } from '../session/SessionContext'
+import { CargandoBloqueo } from '../components/CargandoBloqueo'
 
 // Notificaciones, Configuración, Privacidad y seguridad, Términos y Políticas de privacidad.
 
@@ -83,50 +83,62 @@ function useRequireAccount(from: string) {
 
 // ── Notificaciones ─────────────────────────────────────────────────────────
 
-/** Ícono y colores de cada tipo de aviso (mismos que la app). */
+/**
+ * Ícono y colores de cada tipo de aviso (mismos que la app). Solo tres colores (el ícono dice
+ * de qué trata): verde = buena noticia, rojo = problema o rechazo, turquesa = informativo.
+ */
 function estiloDe(tipo: string): [IconName, string, string] {
+  const bueno = (i: IconName): [IconName, string, string] => [i, 'var(--success-l)', 'var(--success)']
+  const malo = (i: IconName): [IconName, string, string] => [i, 'var(--error-l)', 'var(--error)']
+  // Turquesa de texto: se lee mejor sobre el fondo claro.
+  const info = (i: IconName): [IconName, string, string] => [i, 'var(--teal-light)', 'var(--teal-text)']
   switch (tipo) {
     case 'favorito':
-      return ['heart', 'var(--error-l)', 'var(--error)']
+      return info('heart')
     case 'propuesta_enviada':
-      return ['doc', 'var(--warning-l)', 'var(--warning)']
+    case 'publicacion_por_revisar':
+    case 'edicion_por_revisar':
+      return info('doc')
+    case 'reporte_nuevo':
+    case 'reporte_atendido':
+    case 'reporte_descartado':
+      return info('flag')
     case 'publicacion_aprobada':
     case 'edicion_aprobada':
     case 'publicacion_rehabilitada':
     case 'cuenta_reactivada':
     case 'verificacion_aprobada':
-      return ['check', 'var(--success-l)', 'var(--success)']
+      return bueno('check')
     case 'destacado_aprobado':
+      return bueno('star')
     case 'destacado_por_vencer':
-    case 'destacado_rechazado':
     case 'pago_destacado':
-      return ['star', 'var(--warning-l)', 'var(--warning)']
+      return info('star')
+    case 'destacado_rechazado':
+      return malo('star')
     case 'publicacion_rechazada':
     case 'edicion_rechazada':
     case 'publicacion_deshabilitada':
     case 'cuenta_suspendida':
     case 'verificacion_rechazada':
-      return ['alert', 'var(--error-l)', 'var(--error)']
+      return malo('alert')
     case 'verificacion_pendiente':
-      return ['shield', 'var(--warning-l)', 'var(--warning)']
-    case 'reporte_atendido':
-    case 'reporte_descartado':
-      return ['flag', 'var(--pill)', 'var(--ink)']
+      return info('shield')
     case 'precio_bajo':
-      return ['chart', 'var(--success-l)', 'var(--success)']
+      return info('chart')
     case 'favorito_no_disponible':
-      return ['heart', 'var(--pill)', 'var(--mid)']
+      return info('heart')
     case 'resumen_semanal':
     case 'auto_parecido':
-      return ['car', 'var(--teal-light)', 'var(--teal)']
+      return info('car')
     case 'resumen_vendedor':
     case 'hito_vistas':
-      return ['eye', 'var(--teal-light)', 'var(--teal)']
+      return info('eye')
     case 'poca_actividad':
     case 'confirmar_venta':
-      return ['sold', 'var(--warning-l)', 'var(--warning)']
+      return info('sold')
     default:
-      return ['bell', 'var(--teal-light)', 'var(--teal)']
+      return info('bell')
   }
 }
 
@@ -230,14 +242,25 @@ export function NotificationPreferences() {
   const { t } = useI18n()
   const { toast } = useUi()
   const [prefs, setPrefs] = useState<PreferenciasAvisos | null>(null)
+  /**
+   * No se pudieron leer: no se muestran casillas con valores por defecto, porque al tocar una se
+   * guardarían encima de las preferencias reales (igual que la app).
+   */
+  const [errorCarga, setErrorCarga] = useState(false)
+  const [intento, setIntento] = useState(0)
   const [permiso, setPermiso] = useState<PermisoNavegador>(permisoNavegador)
 
   useEffect(() => {
     if (!account) return
+    let vivo = true
+    setErrorCarga(false)
     notificationPreferences(account.id)
-      .then(setPrefs)
-      .catch(() => setPrefs(PREFERENCIAS_POR_DEFECTO))
-  }, [account])
+      .then((p) => vivo && setPrefs(p))
+      .catch(() => vivo && setErrorCarga(true))
+    return () => {
+      vivo = false
+    }
+  }, [account, intento])
 
   if (redirect) return redirect
 
@@ -287,7 +310,14 @@ export function NotificationPreferences() {
           }
         />
       </div>
-      {!prefs ? (
+      {!prefs && errorCarga ? (
+        <div className="note error ink" style={{ display: 'flex', gap: 'var(--s-3)', alignItems: 'center', flexWrap: 'wrap' }}>
+          <span className="grow">{t('notif.prefs.loadError')}</span>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setIntento((n) => n + 1)}>
+            {t('common.retry')}
+          </button>
+        </div>
+      ) : !prefs ? (
         <div className="skeleton" style={{ height: 280 }} />
       ) : (
         <div className="card" style={{ overflow: 'hidden' }}>
@@ -314,6 +344,7 @@ export function NotificationPreferences() {
 
 /** Búsquedas guardadas: se crean en el inicio con "Avisarme de nuevos" y avisan de autos nuevos. */
 export function SavedSearches() {
+  const navigate = useNavigate()
   const { account, redirect } = useRequireAccount('/busquedas')
   const { t } = useI18n()
   const { toast } = useUi()
@@ -339,7 +370,7 @@ export function SavedSearches() {
 
   return (
     <div className="wrap wrap-narrow page-end">
-      <PageHead title={t('saved.title')} back="/configuracion" />
+      <PageHead title={t('saved.title')} back="historial" fallback="/configuracion" />
       <p className="muted" style={{ margin: '0 0 var(--s-4)' }}>
         {t('saved.hint')}
       </p>
@@ -358,6 +389,9 @@ export function SavedSearches() {
             <Icon name="bell" size={26} />
           </span>
           <p className="muted">{t('saved.empty')}</p>
+          <button className="btn btn-primary" onClick={() => navigate('/')}>
+            {t('perfil.exploreVehicles')}
+          </button>
         </div>
       ) : (
         <div className="card" style={{ overflow: 'hidden' }}>
@@ -464,7 +498,7 @@ export function Settings() {
 
   return (
     <div className="wrap wrap-narrow page-end">
-      <PageHead title={t('settings.title')} back="/perfil" />
+      <PageHead title={t('settings.title')} back="historial" fallback="/perfil" />
       <div className="card" style={{ overflow: 'hidden' }}>
         <SetRow icon="bell" title={t('notif.title')} desc={t('settings.notificationsDesc')} onClick={() => navigate('/notificaciones')} />
         <SetRow icon="search" title={t('saved.title')} desc={t('saved.settingsDesc')} onClick={() => navigate('/busquedas')} />
@@ -490,7 +524,7 @@ export function Settings() {
         <SetRow icon="doc" title={t('settings.terms')} desc={t('settings.termsDesc')} onClick={() => navigate('/terminos')} />
         <SetRow icon="help" title={t('help.title')} desc={t('help.settingsDesc')} onClick={() => navigate('/ayuda')} />
       </div>
-      <button className="btn btn-ghost btn-block" style={{ marginTop: 'var(--s-4)', color: 'var(--error)', borderColor: 'var(--error)' }} onClick={() => openModal(<LogoutModal />)}>
+      <button className="btn btn-ghost btn-block" style={{ marginTop: 'var(--s-4)', color: 'var(--error-text)', borderColor: 'var(--error-text)' }} onClick={() => openModal(<LogoutModal />)}>
         <Icon name="logout" size={18} />
         {t('nav.logout')}
       </button>
@@ -535,6 +569,7 @@ function ChangePasswordModal({ email }: { email: string }) {
         void guardar()
       }}
     >
+      <CargandoBloqueo visible={guardando} />
       <ModalHead title={t('password.title')} sub={t('password.sub')} />
       <div className="field">
         <label htmlFor="pw-a">{t('password.current')}</label>
@@ -572,7 +607,7 @@ export function Privacy() {
 
   return (
     <div className="wrap wrap-narrow page-end">
-      <PageHead title={t('settings.privacy')} back="/configuracion" />
+      <PageHead title={t('settings.privacy')} back="historial" fallback="/configuracion" />
       <div className="label" style={{ marginBottom: 'var(--s-3)' }}>
         {t('privacy.security')}
       </div>
@@ -626,14 +661,15 @@ function Legal({ title, doc, id }: { title: Clave; doc: Record<Lang, LegalDoc>; 
   const desdeRegistro = (location.state as { desdeRegistro?: boolean } | null)?.desdeRegistro === true
   const [acepto, setAcepto] = useState(false)
   // Regresa en el historial (Registro, Configuración, pie de página…); si se abrió directo, al Inicio (o al registro).
-  const volver = () => (location.key !== 'default' ? navigate(-1) : navigate(desdeRegistro ? '/registro' : '/', { replace: true }))
+  const volver = () => (hayPantallaAnterior() ? navigate(-1) : navigate(desdeRegistro ? '/registro' : '/', { replace: true }))
   return (
     <div className="wrap" style={{ padding: 'var(--s-6) var(--s-4) var(--s-10)' }}>
       <div className="card legaltext" style={{ margin: '0 auto' }}>
-        <div style={{ marginBottom: 'var(--s-4)' }}>
+        {/* Flecha y título en la misma línea. */}
+        <div className="row gap-3" style={{ alignItems: 'center' }}>
           <VolverButton onClick={volver} label={desdeRegistro ? t('legal.backToRegister') : t('common.back')} />
+          <h1 className="h1-page">{t(title)}</h1>
         </div>
-        <h1 className="h1-page">{t(title)}</h1>
         <p className="mid" style={{ margin: 'var(--s-2) 0 var(--s-4)' }}>
           {d.update}
         </p>

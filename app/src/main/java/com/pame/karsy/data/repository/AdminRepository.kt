@@ -35,6 +35,10 @@ object AdminRepository {
             .decodeList<AnuncioDto>()
             .map { CarRepository.toCar(it) to it }
 
+    /** Pendientes que el rol en sesión puede atender, en un solo número (menú de la cuenta). */
+    suspend fun panelPendientes(): Int =
+        db.postgrest.rpc("panel_pendientes").decodeAs<Int>()
+
     suspend fun reports(): List<ReporteAdminDto> =
         db.postgrest.rpc("admin_listar_reportes").decodeList<ReporteAdminDto>()
 
@@ -62,7 +66,7 @@ object AdminRepository {
         }
     }
 
-    /** El admin abrió el filtro "Deshabilitado" o "Pausado": dejan de salir en "Requiere atención". */
+    /** El admin abrió el filtro "Bloqueadas" o "Inactivas": sus deshabilitadas o pausadas dejan de salir en "Requiere atención". */
     suspend fun marcarVistas(estado: String) {
         db.postgrest.rpc("admin_marcar_vistas", buildJsonObject { put("p_estado", estado) })
     }

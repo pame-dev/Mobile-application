@@ -1,5 +1,11 @@
 package com.pame.karsy.feature.profile
 
+import android.content.Intent
+import androidx.core.net.toUri
+import com.pame.karsy.core.locale.texto
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.outlined.PhotoCamera
+import com.pame.karsy.core.components.CargandoBloqueo
 import android.net.Uri
 import com.pame.karsy.core.components.KarsyPullToRefresh
 import com.pame.karsy.core.locale.rememberTraduccion
@@ -38,7 +44,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.SpaceDashboard
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,6 +76,10 @@ import com.pame.karsy.R
 import com.pame.karsy.core.components.SubHeader
 import com.pame.karsy.core.components.PrimaryButton
 import com.pame.karsy.core.components.VerifiedBadge
+import com.pame.karsy.core.theme.KarsyRadius
+import com.pame.karsy.core.theme.KarsyTealText
+import com.pame.karsy.core.theme.KarsyTextSize
+import com.pame.karsy.core.theme.KarsyVerifiedBlue
 import com.pame.karsy.core.util.Constancia
 import com.pame.karsy.core.theme.KarsyError
 import com.pame.karsy.core.theme.KarsyErrorLight
@@ -107,35 +116,32 @@ import com.pame.karsy.core.components.FormInput
 fun ProfileScreen(
     userMode: UserMode,
     onBack: () -> Unit,
-    onPanel: () -> Unit,
-    onAdminPanel: () -> Unit,
+    onPublish: () -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
     onCarClick: (Long) -> Unit,
     vm: ProfileViewModel = viewModel(),
 ) {
+    // Mientras guarda o envía, no deja tocar nada más (evita errores por acciones a medias).
+    CargandoBloqueo(vm.saving || vm.enviandoConstancia || vm.enviandoCurp)
     LaunchedEffect(Unit) { vm.load() }
     val context = LocalContext.current
     val user = vm.user
     var editOpen by rememberSaveable { mutableStateOf(false) }
     var passwordOpen by rememberSaveable { mutableStateOf(false) }
-    // Foto y portada elegidas en "Editar perfil": se suben hasta presionar Guardar.
+    // Foto elegida (o portada quitada) en "Editar perfil": se guarda hasta presionar Guardar.
     var pendingAvatar by rememberSaveable { mutableStateOf<Uri?>(null) }
-    var pendingCover by rememberSaveable { mutableStateOf<Uri?>(null) }
     var coverRemoved by rememberSaveable { mutableStateOf(false) }
     val clearPending = {
         pendingAvatar = null
-        pendingCover = null
         coverRemoved = false
     }
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) pendingAvatar = uri
     }
+    // "Editar portada" (sobre la portada del perfil): se sube y guarda al elegirla.
     val pickCover = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            pendingCover = uri
-            coverRemoved = false
-        }
+        if (uri != null) vm.cambiarPortada(context, uri)
     }
     // Foto de perfil ampliada (solo si hay foto).
     var avatarOpen by rememberSaveable { mutableStateOf(false) }
@@ -185,19 +191,29 @@ fun ProfileScreen(
                         vm.clearDialogErrors()
                         editOpen = true
                     },
-                    onOpenAvatar = { avatarOpen = true }
+                    onOpenAvatar = { avatarOpen = true },
+                    onEditCover = { pickCover.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                 )
                 Spacer(Modifier.height(16.dp))
                 // Solo el propio lote: estado de su constancia fiscal y, si se puede, el botón para subirla.
                 if (user.accountType == "lote") {
                     LoteConstanciaCard(
-                        estado = user.estadoVerificacion,
+                        // Sin documento guardado pero con la insignia (cuentas.verificado): verificada, como la web.
+                        estado = if (user.estadoVerificacion == Constancia.SIN_DOCUMENTO && user.verificado) Constancia.VERIFICADO
+                        else user.estadoVerificacion,
                         motivoRechazo = user.motivoRechazoVerificacion,
                         fechaEnvio = user.fechaEnvioVerificacion,
                         fechaRevision = user.fechaRevisionVerificacion,
                         error = vm.constanciaError,
                         enviando = vm.enviandoConstancia,
-                        onPick = { vm.subirConstancia(context, it) }
+                        onPick = { vm.subirConstancia(context, it) },
+                        // Ya envió un archivo: lo puede ver (solo lectura) con una URL temporal.
+                        onVerDocumento = if (user.documentoVerificacionPath != null) ({
+                            vm.verDocumentoEnviado { url ->
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                                    .onFailure { vm.message = texto(R.string.profile_document_open_error) }
+                            }
+                        }) else null
                     )
                     Spacer(Modifier.height(16.dp))
                 }
@@ -216,17 +232,29 @@ fun ProfileScreen(
                     )
                     Spacer(Modifier.height(16.dp))
                 }
+                // Particular que ya envió su CURP: la ve (solo lectura), también ya verificado.
+                if (user.accountType == "particular" && !SessionManager.isAdmin) {
+                    user.curpEnviada?.let { curpEnviada ->
+                        Text(
+                            stringResource(R.string.profile_curp_sent_value, curpEnviada),
+                            fontFamily = DmSans,
+                            fontSize = KarsyTextSize.Body,
+                            color = KarsyMid,
+                            modifier = Modifier.padding(start = 4.dp, bottom = 16.dp)
+                        )
+                    }
+                }
             } else if (vm.loading) {
                 // Esqueleto: portada con avatar y nombre.
-                SkeletonBlock(230.dp, shape = RoundedCornerShape(20.dp))
+                SkeletonBlock(230.dp, shape = RoundedCornerShape(KarsyRadius.Xl))
                 Spacer(Modifier.height(16.dp))
             }
             vm.message?.let {
                 Text(
                     it,
                     fontFamily = DmSans,
-                    fontSize = 13.sp,
-                    color = KarsyTeal,
+                    fontSize = KarsyTextSize.Body,
+                    color = KarsyTealText,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
             }
@@ -238,15 +266,10 @@ fun ProfileScreen(
             }
             Spacer(Modifier.height(16.dp))
 
-            // El admin conserva su cuenta (particular o lote) y además tiene el panel de administración.
-            if (SessionManager.hasPanel) {
-                AdminPanelButton(onClick = onAdminPanel)
-                Spacer(Modifier.height(16.dp))
-            }
-
+            // Mi panel y el panel de administración están en el menú del ícono de Perfil.
             PostsCard(
                 cars = vm.visibleCars,
-                onPanel = onPanel,
+                onPublish = onPublish,
                 onCarClick = onCarClick
             )
             val hiddenCars = vm.hiddenCars
@@ -268,28 +291,18 @@ fun ProfileScreen(
                 clearPending()
             },
             onSave = { updated ->
-                vm.save(context, updated, pendingAvatar, pendingCover, coverRemoved) {
+                vm.save(context, updated, pendingAvatar, coverRemoved) {
                     editOpen = false
                     clearPending()
                 }
             },
             avatarPreview = pendingAvatar?.toString() ?: user.avatarUrl,
-            coverPreview = when {
-                pendingCover != null -> pendingCover.toString()
-                coverRemoved -> null
-                else -> user.coverUrl
-            },
-            photosChanged = pendingAvatar != null || pendingCover != null || coverRemoved,
+            coverPreview = if (coverRemoved) null else user.coverUrl,
+            photosChanged = pendingAvatar != null || coverRemoved,
             onPickPhoto = {
                 pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
-            onPickCover = {
-                pickCover.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            },
-            onRemoveCover = {
-                pendingCover = null
-                coverRemoved = true
-            },
+            onRemoveCover = { coverRemoved = true },
             onChangePassword = {
                 vm.clearDialogErrors()
                 passwordOpen = true
@@ -320,11 +333,39 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun ProfileHeaderCard(user: User, userMode: UserMode, onEdit: () -> Unit, onOpenAvatar: () -> Unit) {
+private fun ProfileHeaderCard(user: User, userMode: UserMode, onEdit: () -> Unit, onOpenAvatar: () -> Unit, onEditCover: () -> Unit) {
     ProfileCard {
       Box(modifier = Modifier.fillMaxWidth()) {
         // Portada: foto personalizada o degradado de la marca (no se amplía).
         ProfileCover(coverUrl = user.coverUrl, height = 100.dp)
+        // "Editar portada" directo sobre la portada (abajo a la derecha), como en la web: se
+        // elige la imagen y se guarda al momento, sin entrar a Editar perfil.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(100.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(10.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(role = Role.Button, onClick = onEditCover)
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Icon(Icons.Outlined.PhotoCamera, contentDescription = null, tint = KarsyWhite, modifier = Modifier.size(15.dp))
+                Text(
+                    stringResource(R.string.profile_edit_cover),
+                    fontFamily = DmSans,
+                    fontSize = KarsyTextSize.Small,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KarsyWhite,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+            }
+        }
         // El avatar se superpone 44dp sobre la portada (marginTop: -44 del mockup).
         Column(
             modifier = Modifier
@@ -362,7 +403,7 @@ private fun ProfileHeaderCard(user: User, userMode: UserMode, onEdit: () -> Unit
                 text = user.displayName,
                 fontFamily = Outfit,
                 fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
+                fontSize = KarsyTextSize.Headline,
                 color = KarsyInk,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -386,15 +427,15 @@ private fun ProfileHeaderCard(user: User, userMode: UserMode, onEdit: () -> Unit
             Text(
                 text = "@" + user.email.substringBefore("@"),
                 fontFamily = DmSans,
-                fontSize = 14.sp,
+                fontSize = KarsyTextSize.BodyLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = KarsyTeal
+                color = KarsyTealText
             )
             Spacer(Modifier.height(8.dp))
             Text(
                 text = listOf(rememberTraduccion(user.bio), user.location).filter { it.isNotBlank() }.joinToString(" · "),
                 fontFamily = DmSans,
-                fontSize = 14.sp,
+                fontSize = KarsyTextSize.BodyLarge,
                 lineHeight = 21.sp,
                 color = KarsyTextSecondary
             )
@@ -402,7 +443,7 @@ private fun ProfileHeaderCard(user: User, userMode: UserMode, onEdit: () -> Unit
             Spacer(Modifier.height(14.dp))
             OutlinedButton(
                 onClick = onEdit,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(KarsyRadius.Md),
                 border = BorderStroke(1.5.dp, KarsyBorder),
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = KarsySurface,
@@ -413,7 +454,7 @@ private fun ProfileHeaderCard(user: User, userMode: UserMode, onEdit: () -> Unit
                 Text(
                     stringResource(R.string.profile_edit_profile),
                     fontFamily = DmSans,
-                    fontSize = 14.sp,
+                    fontSize = KarsyTextSize.BodyLarge,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -445,7 +486,7 @@ private fun CurpVerificationCard(
                         stringResource(R.string.profile_curp_pending_title),
                         fontFamily = Outfit,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
+                        fontSize = KarsyTextSize.Title,
                         color = KarsyInk
                     )
                 }
@@ -453,7 +494,7 @@ private fun CurpVerificationCard(
                 Text(
                     stringResource(R.string.profile_curp_pending_desc),
                     fontFamily = DmSans,
-                    fontSize = 13.sp,
+                    fontSize = KarsyTextSize.Body,
                     lineHeight = 19.sp,
                     color = KarsyTextSecondary
                 )
@@ -463,14 +504,14 @@ private fun CurpVerificationCard(
                     stringResource(if (rechazada) R.string.profile_curp_rejected_title else R.string.profile_curp_title),
                     fontFamily = Outfit,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
+                    fontSize = KarsyTextSize.Title,
                     color = KarsyInk
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     stringResource(R.string.profile_curp_desc),
                     fontFamily = DmSans,
-                    fontSize = 13.sp,
+                    fontSize = KarsyTextSize.Body,
                     lineHeight = 19.sp,
                     color = KarsyTextSecondary
                 )
@@ -479,12 +520,12 @@ private fun CurpVerificationCard(
                     Text(
                         stringResource(R.string.profile_verification_reason, rememberTraduccion(motivoRechazo)),
                         fontFamily = DmSans,
-                        fontSize = 13.sp,
+                        fontSize = KarsyTextSize.Body,
                         lineHeight = 19.sp,
                         color = KarsyError,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(KarsyRadius.Md))
                             .background(KarsyErrorLight)
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                     )
@@ -517,7 +558,7 @@ private fun CurpVerificationCard(
 
 // Colores de la tarjeta de la constancia: gris del detalle y azul del botón.
 private val ConstanciaGris = Color(0xFF9AA7B3)
-private val ConstanciaAzul = Color(0xFF3D7FC4)
+private val ConstanciaAzul = KarsyVerifiedBlue
 
 /**
  * Constancia de Situación Fiscal del propio lote, en una fila: ícono por estado, título, estado
@@ -533,6 +574,8 @@ private fun LoteConstanciaCard(
     error: String?,
     enviando: Boolean,
     onPick: (Uri) -> Unit,
+    /** Abre el documento ya enviado (solo verlo); null si no hay archivo. */
+    onVerDocumento: (() -> Unit)? = null,
 ) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onPick(uri)
@@ -577,7 +620,7 @@ private fun LoteConstanciaCard(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(KarsyRadius.Md))
                         .background(fondo),
                     contentAlignment = Alignment.Center
                 ) {
@@ -588,7 +631,7 @@ private fun LoteConstanciaCard(
                         stringResource(R.string.profile_verification_field_label),
                         fontFamily = Outfit,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
+                        fontSize = KarsyTextSize.Title,
                         color = KarsyInk
                     )
                     Spacer(Modifier.height(2.dp))
@@ -598,11 +641,27 @@ private fun LoteConstanciaCard(
                             if (detalle != null) append(" · $detalle")
                         },
                         fontFamily = DmSans,
-                        fontSize = 14.sp,
+                        fontSize = KarsyTextSize.BodyLarge,
                         lineHeight = 20.sp,
                         color = ConstanciaGris,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (onVerDocumento != null) {
+                Spacer(Modifier.height(14.dp))
+                OutlinedButton(
+                    onClick = onVerDocumento,
+                    shape = RoundedCornerShape(KarsyRadius.Md),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        stringResource(R.string.profile_view_sent_document),
+                        fontFamily = DmSans,
+                        fontSize = KarsyTextSize.BodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KarsyInk
                     )
                 }
             }
@@ -611,7 +670,7 @@ private fun LoteConstanciaCard(
                 Button(
                     onClick = { picker.launch(Constancia.TIPOS_SELECTOR) },
                     enabled = !enviando,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(KarsyRadius.Md),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ConstanciaAzul,
                         contentColor = Color.White,
@@ -623,7 +682,7 @@ private fun LoteConstanciaCard(
                     Text(
                         stringResource(if (enviando) R.string.profile_verification_sending else boton),
                         fontFamily = DmSans,
-                        fontSize = 14.sp,
+                        fontSize = KarsyTextSize.BodyLarge,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -632,7 +691,7 @@ private fun LoteConstanciaCard(
                 Text(
                     error,
                     fontFamily = DmSans,
-                    fontSize = 12.sp,
+                    fontSize = KarsyTextSize.Small,
                     color = KarsyError,
                     modifier = Modifier.padding(top = 8.dp, start = 4.dp)
                 )
@@ -646,11 +705,11 @@ private fun AccountBadge(text: String) {
     Text(
         text = text,
         fontFamily = DmSans,
-        fontSize = 11.sp,
+        fontSize = KarsyTextSize.Caption,
         fontWeight = FontWeight.SemiBold,
-        color = KarsyTeal,
+        color = KarsyTealText,
         modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(KarsyRadius.Xl))
             .background(KarsyTealLight)
             .padding(horizontal = 10.dp, vertical = 3.dp)
     )
@@ -669,7 +728,7 @@ private fun StatBox(num: String, label: String, modifier: Modifier = Modifier) {
                 num,
                 fontFamily = Outfit,
                 fontWeight = FontWeight.Bold,
-                fontSize = 22.sp,
+                fontSize = KarsyTextSize.HeadlineLarge,
                 color = KarsyInk
             )
             Spacer(Modifier.height(3.dp))
@@ -677,7 +736,7 @@ private fun StatBox(num: String, label: String, modifier: Modifier = Modifier) {
                 label,
                 fontFamily = DmSans,
                 fontWeight = FontWeight.Medium,
-                fontSize = 12.sp,
+                fontSize = KarsyTextSize.Small,
                 color = KarsyMid
             )
         }
@@ -685,31 +744,7 @@ private fun StatBox(num: String, label: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun AdminPanelButton(onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.5.dp, KarsyNavy),
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = KarsySurface,
-            contentColor = KarsyNavy
-        ),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Icon(Icons.Outlined.SpaceDashboard, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(
-            stringResource(R.string.profile_panel_admin),
-            fontFamily = DmSans,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp
-        )
-    }
-}
-
-@Composable
-private fun PostsCard(cars: List<Car>, onPanel: () -> Unit, onCarClick: (Long) -> Unit) {
+private fun PostsCard(cars: List<Car>, onPublish: () -> Unit, onCarClick: (Long) -> Unit) {
     ProfileCard {
         Row(
             modifier = Modifier
@@ -722,35 +757,23 @@ private fun PostsCard(cars: List<Car>, onPanel: () -> Unit, onCarClick: (Long) -
                 stringResource(R.string.profile_my_posts),
                 fontFamily = Outfit,
                 fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
+                fontSize = KarsyTextSize.Title,
                 color = KarsyInk
             )
-            Button(
-                onClick = onPanel,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = KarsyNavy,
-                    contentColor = KarsyWhite
-                ),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 7.dp),
-                modifier = Modifier.height(34.dp)
-            ) {
-                Text(
-                    stringResource(R.string.profile_panel_seller),
-                    fontFamily = DmSans,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp
-                )
-            }
         }
         RowDivider()
         if (cars.isEmpty()) {
             Text(
                 stringResource(R.string.profile_no_posts),
                 fontFamily = DmSans,
-                fontSize = 13.sp,
+                fontSize = KarsyTextSize.Body,
                 color = KarsyMid,
                 modifier = Modifier.padding(21.dp)
+            )
+            PrimaryButton(
+                text = stringResource(R.string.profile_publish_first),
+                onClick = onPublish,
+                modifier = Modifier.padding(start = 21.dp, end = 21.dp, bottom = 21.dp)
             )
         }
         PostsGrid(cars, onCarClick)
@@ -777,7 +800,7 @@ private fun HiddenPostsCard(cars: List<Car>, onCarClick: (Long) -> Unit) {
                 stringResource(R.string.profile_hidden_posts, cars.size),
                 fontFamily = Outfit,
                 fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
+                fontSize = KarsyTextSize.Title,
                 color = KarsyInk,
                 modifier = Modifier.weight(1f)
             )
@@ -796,7 +819,7 @@ private fun HiddenPostsCard(cars: List<Car>, onCarClick: (Long) -> Unit) {
                 Text(
                     stringResource(R.string.profile_hidden_posts_desc),
                     fontFamily = DmSans,
-                    fontSize = 12.sp,
+                    fontSize = KarsyTextSize.Small,
                     color = KarsyMid,
                     modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 9.dp)
                 )
@@ -820,7 +843,7 @@ private fun PostsGrid(cars: List<Car>, onCarClick: (Long) -> Unit) {
                         Modifier
                             .weight(1f)
                             .aspectRatio(1f)
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(KarsyRadius.Xs))
                             .background(ImagePlaceholder)
                             .clickable { onCarClick(car.id) }
                     ) {
@@ -838,13 +861,13 @@ private fun PostsGrid(cars: List<Car>, onCarClick: (Long) -> Unit) {
                         if (car.status != EstadoAuto.ACTIVO) Text(
                             carStatusLabel(car.status),
                             fontFamily = DmSans,
-                            fontSize = 10.sp,
+                            fontSize = KarsyTextSize.Tiny,
                             fontWeight = FontWeight.SemiBold,
                             color = KarsyWhite,
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .padding(5.dp)
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(KarsyRadius.Xs))
                                 .background(KarsyNavy.copy(alpha = 0.75f))
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )

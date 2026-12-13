@@ -10,6 +10,7 @@ import { ConfirmModal } from './Confirm'
 import { ConstanciaField } from './ConstanciaField'
 import { Icon } from './Icon'
 import { ModalHead, useUi } from './Ui'
+import { CargandoBloqueo } from './CargandoBloqueo'
 
 export const STATUS_BADGE: Record<string, string> = {
   Activo: 'b-succ',
@@ -39,6 +40,7 @@ function SoldViaModal({ onDone }: { onDone: (via: string) => Promise<void> }) {
   }
   return (
     <div className="modal">
+      <CargandoBloqueo visible={busy} />
       <ModalHead title={t('vehiculo.soldVia.title')} sub={t('vehiculo.soldVia.sub')} />
       <button className="btn btn-primary btn-block" disabled={busy} onClick={() => void elegir('dentro_app')}>
         {t('vehiculo.soldVia.inside')}
@@ -115,6 +117,7 @@ function FeatureModal({ c, onSent }: { c: OwnCar; onSent: () => void }) {
 
   return (
     <div className="modal wide">
+      <CargandoBloqueo visible={enviando} />
       <span className="nic empty-icon warn">
         <Icon name="star" size={26} />
       </span>
@@ -197,7 +200,7 @@ function SentModal() {
   const { closeModal } = useUi()
   const { t } = useI18n()
   return (
-    <div className="modal" style={{ textAlign: 'center', alignItems: 'center' }}>
+    <div className="modal centrada">
       <span className="nic done-icon">
         <Icon name="check" size={30} />
       </span>
@@ -294,10 +297,12 @@ export function OwnerButtons({ c, acciones, oculta, onOcultar }: { c: OwnCar; ac
             {c.featured ? t('perfil.renewFeatured') : t('perfil.feature')}
           </button>
         ) : null)}
-      {(c.status === 'Activo' || c.status === 'Pausado' || c.status === 'Pendiente') && (
-        <button className="btn btn-ghost btn-sm" onClick={() => acciones.editar(c)}>
+      {/* Como la app: se edita todo menos lo vendido o rechazado (eso se corrige arriba), también una
+          deshabilitada; con cambios en revisión no se edita hasta que el equipo responda. */}
+      {c.status !== 'Vendido' && c.status !== 'Rechazado' && (
+        <button className="btn btn-ghost btn-sm" disabled={c.inReview} onClick={() => acciones.editar(c)}>
           <Icon name="edit" size={14} />
-          {t('perfil.edit')}
+          {c.inReview ? t('perfil.inReview') : t('perfil.edit')}
         </button>
       )}
       {c.status === 'Activo' && (

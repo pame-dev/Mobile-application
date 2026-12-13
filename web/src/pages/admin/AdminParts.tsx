@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { VolverButton } from '../../components/VolverButton'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { hayPantallaAnterior, VolverButton } from '../../components/VolverButton'
+import { useNavigate } from 'react-router-dom'
 import { AlertBox } from '../../components/AuthParts'
 import { Icon } from '../../components/Icon'
 import { Traducido } from '../../components/Traducido'
@@ -13,6 +13,7 @@ import type { AnuncioRow, Car, DocumentoVehiculo } from '../../data/types'
 import { traducir, useI18n } from '../../i18n/I18nContext'
 import type { Clave } from '../../i18n/es'
 import { iniciales } from '../../lib/format'
+import { CargandoBloqueo } from '../../components/CargandoBloqueo'
 
 /** Mínimo de caracteres de un motivo del admin (MIN_ADMIN_REASON en la app). */
 export const MIN_MOTIVO = 10
@@ -129,6 +130,7 @@ export function ReasonModal({
   const largo = motivo.trim().length
   return (
     <div className="modal">
+      <CargandoBloqueo visible={busy} />
       <ModalHead title={title} sub={desc} />
       <textarea className="input" placeholder={hint} value={motivo} maxLength={500} onChange={(e) => setMotivo(e.target.value)} autoFocus />
       <span className="mid text-xs" style={{ color: largo > 0 && largo < MIN_MOTIVO ? 'var(--error)' : undefined }}>
@@ -282,7 +284,6 @@ export function AdminReviewBar({ car, row, onChanged }: { car: Car; row: Anuncio
   const { toast, openModal } = useUi()
   const { t } = useI18n()
   const navigate = useNavigate()
-  const location = useLocation()
   const moderacion = useModeracion()
   const [busy, setBusy] = useState(false)
   const propuesta = propuestaPendiente(row)
@@ -307,16 +308,19 @@ export function AdminReviewBar({ car, row, onChanged }: { car: Car; row: Anuncio
     }
   }
   // Regresa al panel tal como estaba; si el detalle se abrió directo, a la sección de Vehículos.
-  const volver = () => (location.key !== 'default' ? navigate(-1) : navigate('/admin/vehiculos'))
+  const volver = () => (hayPantallaAnterior() ? navigate(-1) : navigate('/admin/vehiculos'))
 
   return (
     <div className="card adminbar">
+      <CargandoBloqueo visible={busy} />
       <div className="row" style={{ flexWrap: 'wrap' }}>
         <span className="nic">
           <Icon name="shield" size={18} />
         </span>
-        <b className="ink">{t('admin.reviewBar')}</b>
-        <Badge s={estadoAdmin(row, car)} />
+        {/* Título y badge juntos: si el título no cabe, el badge baja pegado a él. */}
+        <span className="bartitulo">
+          <b className="ink">{t('admin.reviewBar')}</b> <Badge s={estadoAdmin(row, car)} />
+        </span>
         <span className="barnota muted">
           {propuesta != null ? t('admin.reviewBarPending') : t('admin.reviewBarDone')}
         </span>
@@ -328,7 +332,7 @@ export function AdminReviewBar({ car, row, onChanged }: { car: Car; row: Anuncio
           <>
             <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => moderacion.rechazar(propuesta, listo)}>
               <Icon name="x" size={14} />
-              {t('admin.reject')}
+              <span className="btxt">{t('admin.reject')}</span>
             </button>
             {/* Se aprueba desde la ventana con la guía para consultar el NIV o la placa en REPUVE. */}
             <button
@@ -339,7 +343,7 @@ export function AdminReviewBar({ car, row, onChanged }: { car: Car; row: Anuncio
               }
             >
               <Icon name="check" size={14} />
-              {t('admin.repuveReview')}
+              <span className="btxt">{t('admin.repuveReview')}</span>
             </button>
           </>
         )}
@@ -412,7 +416,7 @@ export function DocumentoVehiculoAdmin({ idPublicacion, recargar }: { idPublicac
 
 // ── Revisión de reportes (panel de Reportes y detalle de la publicación) ──
 
-export type TabReportes = 'pendiente' | 'resueltos' | 'todos'
+export type TabReportes = 'pendiente' | 'atendido' | 'descartado' | 'todos'
 
 export const esReporteDeCuenta = (r: ReporteAdmin) => r.motivo_reporte.startsWith('Cuenta del vendedor')
 
@@ -478,7 +482,6 @@ export function AdminReportBar({ idReporte, ownerId, onChanged }: { idReporte: n
   const { toast } = useUi()
   const { t } = useI18n()
   const navigate = useNavigate()
-  const location = useLocation()
   const acciones = useAccionesReporte()
   const [r, setR] = useState<ReporteAdmin | null | undefined>(undefined)
   const [dueno, setDueno] = useState<CuentaAdmin | undefined>(undefined)
@@ -501,7 +504,7 @@ export function AdminReportBar({ idReporte, ownerId, onChanged }: { idReporte: n
     onChanged()
   }
   // Regresa al panel, que vuelve a abrir el reporte; si el detalle se abrió directo, también lo abre.
-  const volver = () => (location.key !== 'default' ? navigate(-1) : navigate('/admin/reportes', { state: { reporte: idReporte } }))
+  const volver = () => (hayPantallaAnterior() ? navigate(-1) : navigate('/admin/reportes', { state: { reporte: idReporte } }))
   const pendiente = r?.estado_reporte === 'pendiente'
   const deCuenta = r ? esReporteDeCuenta(r) : false
 
@@ -511,8 +514,9 @@ export function AdminReportBar({ idReporte, ownerId, onChanged }: { idReporte: n
         <span className="nic">
           <Icon name="flag" size={18} />
         </span>
-        <b className="ink">{t('admin.reportReviewBar', { id: idReporte })}</b>
-        {r && <Badge s={r.estado_reporte.charAt(0).toUpperCase() + r.estado_reporte.slice(1)} />}
+        <span className="bartitulo">
+          <b className="ink">{t('admin.reportReviewBar', { id: idReporte })}</b> {r && <Badge s={r.estado_reporte.charAt(0).toUpperCase() + r.estado_reporte.slice(1)} />}
+        </span>
         <span className="barnota muted">
           {r === null ? t('admin.reportNotFound') : r ? <Traducido texto={r.motivo_reporte} /> : ''}
         </span>
@@ -522,10 +526,10 @@ export function AdminReportBar({ idReporte, ownerId, onChanged }: { idReporte: n
         {r && pendiente && (
           <>
             <button className="btn btn-ghost btn-sm" onClick={() => acciones.descartar(r, listo)}>
-              {t('admin.dismissReport')}
+              <span className="btxt">{t('admin.dismissReport')}</span>
             </button>
             <button className="btn btn-danger btn-sm" onClick={() => acciones.proceder(r, dueno, listo)}>
-              {t(deCuenta ? 'admin.suspendAccount' : 'admin.disableListing')}
+              <span className="btxt">{t(deCuenta ? 'admin.suspendAccount' : 'admin.disableListing')}</span>
             </button>
           </>
         )}

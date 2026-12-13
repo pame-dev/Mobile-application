@@ -25,12 +25,13 @@ import { calcularRango, compararPrecio, type Rango } from '../lib/precioSugerido
 import { huellaVisual, mismaFoto } from '../lib/huellaVisual'
 import { ANGULOS_CON_AUTO, pareceAuto, precargarDetector } from '../lib/detectorAutos'
 import { jpegDe } from '../lib/mexico'
-import { precargarTapaPlacas, taparPlacas } from '../lib/tapaPlacas'
+import { precargarTapaPlacas, reducirFoto, TAPA_PLACAS_DISPONIBLE, taparPlacas } from '../lib/tapaPlacas'
 import { publicUrl } from '../lib/supabase'
 import { useSession } from '../session/SessionContext'
 import { traducir, useI18n } from '../i18n/I18nContext'
 import { nombreCatalogo } from '../lib/catalogo'
 import type { Clave } from '../i18n/es'
+import { CargandoBloqueo } from '../components/CargandoBloqueo'
 
 /** Máximo de fotos por publicación (editar_publicacion valida lo mismo). */
 const MAX_FOTOS = 15
@@ -112,6 +113,8 @@ interface Datos {
   anio: string
   precio: string
   idTransmision: string
+  /** Texto libre cuando la transmisión es "Otros" (columna transmision_otra). */
+  transmisionOtra: string
   kilometraje: string
   recuperado: boolean
   facturaOriginal: boolean
@@ -124,7 +127,11 @@ interface Datos {
   aspiracion: string
   combustible: string
   idCarroceria: string
+  /** Texto libre cuando el tipo de carro es "Otros" (columna carroceria_otra). */
+  carroceriaOtra: string
   idColor: string
+  /** Texto libre cuando el color es "Otros" (columna color_otro). */
+  colorOtro: string
   duenos: string
   /** Uno de CONDICIONES o vacío (columna condicion_vehiculo). */
   condicion: string
@@ -136,31 +143,86 @@ interface Datos {
   documentoTexto: string
 }
 
+/** Muestras de color: mismos valores que coloresHex de DatosStep.kt (los nombres vienen de public.colores). */
+const COLORES_HEX: Record<string, string> = {
+  Blanco: '#FFFFFF',
+  Negro: '#1A1A1A',
+  Gris: '#6B7280',
+  Plata: '#B0B8C1',
+  Rojo: '#DC2626',
+  Azul: '#2563EB',
+  Verde: '#16A34A',
+  Beige: '#C9A87C',
+  Café: '#7C4A21',
+  Amarillo: '#FACC15',
+  Naranja: '#EA580C',
+  Vino: '#7F1D1D',
+}
+
 const VACIO: Datos = {
-  idMarca: '', marcaOtra: '', idModelo: '', modeloOtro: '', anio: '', precio: '', idTransmision: '', kilometraje: '',
-  recuperado: false, facturaOriginal: false, aireAcondicionado: false, cilindros: '', caballos: '', litros: '', aspiracion: '', combustible: '', idCarroceria: '', idColor: '', duenos: '', condicion: '',
+  idMarca: '', marcaOtra: '', idModelo: '', modeloOtro: '', anio: '', precio: '', idTransmision: '', transmisionOtra: '', kilometraje: '',
+  recuperado: false, facturaOriginal: false, aireAcondicionado: false, cilindros: '', caballos: '', litros: '', aspiracion: '', combustible: '', idCarroceria: '', carroceriaOtra: '', idColor: '', colorOtro: '', duenos: '', condicion: '',
   descripcion: '', imperfecciones: '', tipoDocumento: '', documentoTexto: '',
 }
 
-/** Borrador de una publicación nueva (solo los datos escritos; las fotos no se guardan). */
-const claveBorrador = (uid: string) => `karsy-borrador-publicar-${uid}`
-function leerBorrador(uid: string): Datos | null {
-  try {
-    const crudo = localStorage.getItem(claveBorrador(uid))
-    return crudo ? { ...VACIO, ...(JSON.parse(crudo) as Partial<Datos>) } : null
-  } catch {
-    return null
-  }
-}
-function borrarBorrador(uid: string) {
-  try {
-    localStorage.removeItem(claveBorrador(uid))
-  } catch {
-    /* sin almacenamiento: no hay borrador que borrar */
-  }
-}
-
 const digitos = (v: string, max = 12) => v.replace(/\D/g, '').slice(0, max)
+
+/** Texto escrito en "Otros" (color, transmisión, tipo): sin espacios a los lados y con mayúscula inicial. */
+const limpiarOtro = (texto: string) => texto.trim().replace(/^./, (l) => l.toLocaleUpperCase('es'))
+
+/** Catálogos con "Otros" y su campo de texto libre (se guarda en la columna *_otro/*_otra). */
+const CAMPOS_CON_OTRO = [
+  { campo: 'idColor', catalogo: 'colores', otro: 'colorOtro' },
+  { campo: 'idTransmision', catalogo: 'transmisiones', otro: 'transmisionOtra' },
+  { campo: 'idCarroceria', catalogo: 'carrocerias', otro: 'carroceriaOtra' },
+] as const
+
+/**
+ * Campo para escribir el valor cuando se eligió "Otros" (color, transmisión, tipo de carro):
+ * máximo 30 caracteres, toma el foco al aparecer (solo si se acaba de elegir "Otros", no al abrir
+ * una edición) y al salir se limpia el texto.
+ */
+function OtroValor({
+  id,
+  label,
+  placeholder,
+  value,
+  disabled,
+  enfocar,
+  onChange,
+  onSalir,
+}: {
+  id: string
+  label: string
+  placeholder: string
+  value: string
+  disabled: boolean
+  enfocar: { current: string | null }
+  onChange: (v: string) => void
+  onSalir: () => void
+}) {
+  return (
+    <div className="field" style={{ marginTop: 'var(--s-3)' }}>
+      <label htmlFor={id}>{label}</label>
+      <input
+        className="input"
+        id={id}
+        maxLength={30}
+        placeholder={placeholder}
+        disabled={disabled}
+        value={value}
+        ref={(el) => {
+          if (el && enfocar.current === id) {
+            enfocar.current = null
+            el.focus()
+          }
+        }}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={onSalir}
+      />
+    </div>
+  )
+}
 
 /** Litros al escribir: solo un entero y un decimal; el punto se pone solo ("20" → "2.0"). */
 function litrosAlEscribir(v: string): string {
@@ -192,11 +254,20 @@ async function huella(f: Foto): Promise<string> {
   return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-function Campo({ id, label, children }: { id?: string; label: string; children: ReactNode }) {
+/**
+ * Campo del formulario. Con [campo] participa en la validación por campo: muestra [error] debajo
+ * (y el borde en rojo) y, con [onSalir], avisa al perder el foco para validar al salir.
+ */
+function Campo({ id, label, children, campo, error, onSalir, className = '' }: { id?: string; label: string; children: ReactNode; campo?: string; error?: string | null; onSalir?: () => void; className?: string }) {
   return (
-    <div className="field">
+    <div className={`field ${className} ${error ? 'invalid' : ''}`} data-campo={campo} onBlur={onSalir}>
       <label htmlFor={id}>{label}</label>
       {children}
+      {error && (
+        <span className="ferror" role="alert">
+          {error}
+        </span>
+      )}
     </div>
   )
 }
@@ -218,6 +289,11 @@ export function Publish() {
 
   const [cat, setCat] = useState<Catalogs | null>(null)
   const [d, setD] = useState<Datos>(VACIO)
+  /** Campos que ya muestran su error: al salir de ellos o al tocar Siguiente. */
+  const [marcados, setMarcados] = useState<Set<string>>(() => new Set())
+  const marcar = (campo: string) => setMarcados((m) => (m.has(campo) ? m : new Set(m).add(campo)))
+  /** Campo de "Otros" (colorOtro, transmisionOtra…) que debe tomar el foco en cuanto aparezca. */
+  const enfocarOtro = useRef<string | null>(null)
   const [angulos, setAngulos] = useState<(Foto | null)[]>([null, null, null, null, null])
   const [extras, setExtras] = useState<Foto[]>([])
   /** Foto del motor: recomendada, no obligatoria. Se sube después de los 5 ángulos. */
@@ -237,8 +313,6 @@ export function Publish() {
   const [sugerencia, setSugerencia] = useState<'cargando' | 'error' | { rango: Rango; desde?: number; hasta?: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cargandoEdicion, setCargandoEdicion] = useState(editId != null || duplicarId != null)
-  /** Se recuperó un borrador guardado (se avisa arriba, con opción de empezar de cero). */
-  const [conBorrador, setConBorrador] = useState(false)
   const [rechazo, setRechazo] = useState<string | null>(null)
   // Lo escribe el admin (en español): en inglés se muestra traducido.
   const rechazoTraducido = useTraduccion(rechazo ?? '')
@@ -269,9 +343,9 @@ export function Publish() {
   /** Fotos a las que se les están tapando las placas (key de la Foto). */
   const [tapando, setTapando] = useState<Set<string>>(new Set())
   const trabajosPlacas = useRef<Promise<void>[]>([])
-  const existentesRevisadas = useRef(false)
   /** Fotos más recientes (después de un await, las variables del render ya pueden ser viejas). */
   const fotosActuales = useRef<Foto[]>([])
+  const motorActual = useRef<Foto | null>(null)
   const arriba = useRef<HTMLDivElement>(null)
 
   // Catálogos primero: se usan para saber si la marca/modelo es "Otros" al precargar.
@@ -308,6 +382,8 @@ export function Publish() {
             anio: a.anio ? String(a.anio) : '',
             precio: a.precio ? String(Math.round(a.precio)) : '',
             idTransmision: a.id_transmision ? String(a.id_transmision) : '',
+            // Fuera de la lista: "Otros" con lo que se escribió (v_anuncios.transmision = transmision_otra).
+            transmisionOtra: esOtro(c.transmisiones, a.id_transmision) ? a.transmision ?? '' : '',
             kilometraje: a.kilometraje != null ? String(a.kilometraje) : '',
             recuperado: a.recuperado_por_seguro === true,
             facturaOriginal: a.factura_original === true,
@@ -317,8 +393,12 @@ export function Publish() {
             ...separarMotor(a.cilindrada),
             combustible: a.tipo_combustible ?? '',
             idCarroceria: a.id_carroceria ? String(a.id_carroceria) : '',
+            carroceriaOtra: esOtro(c.carrocerias, a.id_carroceria) ? a.carroceria ?? '' : '',
             idColor: a.id_color ? String(a.id_color) : '',
-            duenos: a.numero_propietarios_anteriores != null ? String(a.numero_propietarios_anteriores) : '',
+            // Color fuera de la lista: "Otros" con el texto que se escribió (v_anuncios.color = color_otro).
+            colorOtro: esOtro(c.colores, a.id_color) ? a.color ?? '' : '',
+            // El menú ya no tiene "0": si estaba en 0, queda vacío para elegir de nuevo.
+            duenos: a.numero_propietarios_anteriores ? String(a.numero_propietarios_anteriores) : '',
             condicion: a.condicion_vehiculo ?? '',
             descripcion: pot ? desc.slice(0, pot.index) : desc,
             imperfecciones: a.descripcion_problemas ?? '',
@@ -349,33 +429,6 @@ export function Publish() {
       vivo = false
     }
   }, [editId, duplicarId])
-
-  // Publicación nueva: se recupera lo que se llevaba escrito (si se salió a otra página o se cerró).
-  const uid = account?.id
-  useEffect(() => {
-    if (!uid || editId != null || duplicarId != null) return
-    const guardado = leerBorrador(uid)
-    if (guardado) {
-      setD(guardado)
-      setTocado(true)
-      setConBorrador(true)
-    }
-  }, [uid, editId, duplicarId])
-  // ...y se va guardando mientras se escribe (hasta publicar). Un duplicado no: su origen sigue ahí.
-  useEffect(() => {
-    if (!uid || editId != null || duplicarId != null || !tocado || listo) return
-    try {
-      localStorage.setItem(claveBorrador(uid), JSON.stringify(d))
-    } catch {
-      /* sin almacenamiento: no se guarda el borrador */
-    }
-  }, [uid, editId, duplicarId, d, tocado, listo])
-  const empezarDeCero = () => {
-    if (uid) borrarBorrador(uid)
-    setD(VACIO)
-    setTocado(false)
-    setConBorrador(false)
-  }
 
   // Al llegar a Detalles se busca el precio de autos similares: mismo modelo y ±2 años; si hay
   // pocos, el mismo modelo de cualquier año. Con "Otros" (modelo escrito a mano) no se sugiere.
@@ -418,10 +471,15 @@ export function Publish() {
 
   const set = <K extends keyof Datos>(k: K, v: Datos[K]) => {
     setTocado(true)
+    // Catálogos con opción "Otros" y su texto libre: al elegir "Otros" el campo de texto pide el foco.
+    const conOtro = CAMPOS_CON_OTRO.find((o) => o.campo === k)
+    if (conOtro && v !== d[k] && cat?.[conOtro.catalogo].find((x) => String(x.id) === v)?.esOtro) enfocarOtro.current = conOtro.otro
     setD((x) => ({
       ...x,
       [k]: v,
       ...(k === 'idMarca' && v !== x.idMarca ? { idModelo: '', modeloOtro: '' } : {}),
+      // Otra opción: se oculta el campo de "Otros" y se descarta lo escrito (color, transmisión, tipo).
+      ...(conOtro && v !== x[k] ? { [conOtro.otro]: '' } : {}),
       // Un eléctrico no tiene cilindros, litros ni aspiración.
       ...(k === 'combustible' && v === ELECTRICO ? { cilindros: '', litros: '', aspiracion: '' } : {}),
     }))
@@ -429,6 +487,13 @@ export function Publish() {
 
   const marcaSel = cat?.marcas.find((m) => String(m.id) === d.idMarca)
   const modeloSel = cat?.modelos.find((m) => String(m.id) === d.idModelo)
+  const colorSel = cat?.colores.find((c) => String(c.id) === d.idColor)
+  const transmisionSel = cat?.transmisiones.find((x) => String(x.id) === d.idTransmision)
+  const carroceriaSel = cat?.carrocerias.find((x) => String(x.id) === d.idCarroceria)
+  /** Textos escritos en "Otros", limpios (sin espacios a los lados y con mayúscula inicial). */
+  const colorOtroLimpio = limpiarOtro(d.colorOtro)
+  const transmisionOtraLimpia = limpiarOtro(d.transmisionOtra)
+  const carroceriaOtraLimpia = limpiarOtro(d.carroceriaOtra)
   const esElectrico = d.combustible === ELECTRICO
 
   /**
@@ -439,10 +504,18 @@ export function Publish() {
     { campo: 'idMarca', lleno: !!marcaSel && (!marcaSel.esOtro || !!d.marcaOtra.trim()), error: 'publicar.errBrand' },
     { campo: 'idModelo', lleno: !!modeloSel && (!modeloSel.esOtro || !!d.modeloOtro.trim()), error: 'publicar.errModel' },
     { campo: 'anio', lleno: !!d.anio, error: 'publicar.errYear' },
-    { campo: 'idTransmision', lleno: !!d.idTransmision, error: 'publicar.errTransmission' },
+    {
+      campo: 'idTransmision',
+      lleno: !!transmisionSel && (!transmisionSel.esOtro || !!transmisionOtraLimpia),
+      error: transmisionSel?.esOtro ? 'publicar.errTransmissionOther' : 'publicar.errTransmission',
+    },
     { campo: 'kilometraje', lleno: !!d.kilometraje, error: 'publicar.errMileage' },
-    { campo: 'idCarroceria', lleno: !!d.idCarroceria, error: 'publicar.errBodyType' },
-    { campo: 'idColor', lleno: !!d.idColor, error: 'publicar.errColor' },
+    {
+      campo: 'idCarroceria',
+      lleno: !!carroceriaSel && (!carroceriaSel.esOtro || !!carroceriaOtraLimpia),
+      error: carroceriaSel?.esOtro ? 'publicar.errBodyTypeOther' : 'publicar.errBodyType',
+    },
+    { campo: 'idColor', lleno: !!colorSel && (!colorSel.esOtro || !!colorOtroLimpio), error: colorSel?.esOtro ? 'publicar.errColorOther' : 'publicar.errColor' },
     { campo: 'duenos', lleno: d.duenos !== '', error: 'publicar.errOwners' },
     { campo: 'condicion', lleno: !!d.condicion, error: 'publicar.errCondition' },
     { campo: 'combustible', lleno: !!d.combustible, error: 'publicar.errFuel' },
@@ -464,31 +537,57 @@ export function Publish() {
   const nombresFotos = (indices: number[]) =>
     indices.map((i) => t(ANGULOS[i]).replace(/^./, (c) => c.toLocaleLowerCase())).join(', ')
   fotosActuales.current = fotos
+  motorActual.current = motor
   const lugaresExtra = MAX_FOTOS - fotos.length
   /** Ya no cabe la foto del motor: entre ángulos y adicionales se llegó a MAX_FOTOS. */
   const motorSinLugar = !motor && fotos.length >= MAX_FOTOS
 
-  const validar = (paso: number): string | null => {
-    if (paso === 0) {
-      const anio = Number(d.anio)
-      const max = new Date().getFullYear() + 1
-      // El primer campo vacío, en el mismo orden del formulario.
-      const falta = ordenCampos.find((o) => !o.lleno)
-      if (falta) return t(falta.error)
-      if (!Number.isInteger(anio) || anio < 1900 || anio > max) return t('publicar.errYear')
-      if (Number(d.cilindros || 0) > MAX_CILINDROS) return t('publicar.errCylinders', { n: MAX_CILINDROS })
-      const errDoc = errorDocumento(d.tipoDocumento, d.documentoTexto, !!docFoto)
-      return errDoc ? t(errDoc) : null
+  /** Mensaje de error de [campo] con lo que tiene ahora, o null si está bien (como PublishViewModel.errorDe). */
+  const errorDe = (campo: string): string | null => {
+    switch (campo) {
+      case 'anio': {
+        const anio = Number(d.anio)
+        const max = new Date().getFullYear() + 1
+        return !Number.isInteger(anio) || anio < 1900 || anio > max ? t('publicar.errYear') : null
+      }
+      case 'cilindros':
+        if (!esElectrico && !d.cilindros) return t('publicar.errCylindersRequired')
+        return Number(d.cilindros || 0) > MAX_CILINDROS ? t('publicar.errCylinders', { n: MAX_CILINDROS }) : null
+      case 'tipoDocumento':
+        return d.tipoDocumento ? null : t('publicar.errDocumentType')
+      case 'documentoTexto': {
+        if (!d.tipoDocumento) return null
+        const errDoc = errorDocumento(d.tipoDocumento, d.documentoTexto, !!docFoto)
+        return errDoc ? t(errDoc) : null
+      }
+      case 'descripcion':
+        return d.descripcion.trim() ? null : t('publicar.errDescription')
+      // El precio va al final del formulario, junto con la sugerencia de autos similares.
+      case 'precio':
+        return Number(d.precio) > 0 ? null : t('publicar.errPrice')
+      default: {
+        // El primer campo vacío, en el mismo orden del formulario.
+        const o = ordenCampos.find((x) => x.campo === campo)
+        return o && !o.lleno ? t(o.error) : null
+      }
     }
+  }
+  /** Campos con validación de cada paso, en el orden del formulario (el 1 son las fotos). */
+  const camposDelPaso = (paso: number): string[] =>
+    paso === 0 ? [...ordenCampos.map((o) => o.campo as string), 'tipoDocumento', 'documentoTexto'] : paso === 2 ? ['descripcion', 'precio'] : []
+  /** Error visible de un campo: solo si ya se marcó (al salir o al tocar Siguiente). */
+  const errorVisible = (campo: string) => (marcados.has(campo) ? errorDe(campo) : null)
+  /** Props de validación para <Campo>; con [alSalir] valida al perder el foco (campos de texto). */
+  const validacion = (campo: string, alSalir = false) => ({ campo, error: errorVisible(campo), onSalir: alSalir ? () => marcar(campo) : undefined })
+
+  const validar = (paso: number): string | null => {
     if (paso === 1) {
       const faltan = angulos.flatMap((f, i) => (f ? [] : [i]))
       return faltan.length ? t('publicar.errRequiredPhotos', { fotos: nombresFotos(faltan) }) : null
     }
-    if (paso === 2) {
-      if (!d.descripcion.trim()) return t('publicar.errDescription')
-      // El precio va al final del formulario, junto con la sugerencia de autos similares.
-      if (!(Number(d.precio) > 0)) return t('publicar.errPrice')
-      return null
+    for (const campo of camposDelPaso(paso)) {
+      const e = errorDe(campo)
+      if (e) return e
     }
     return null
   }
@@ -559,6 +658,16 @@ export function Publish() {
 
   const siguiente = () => {
     if (step === 1) return void siguienteDesdeFotos()
+    // Un error de campo se muestra debajo del campo (y se lleva la vista ahí), no arriba.
+    const campo = camposDelPaso(step).find((c) => errorDe(c) != null)
+    if (campo) {
+      marcar(campo)
+      setError(null)
+      const el = document.querySelector<HTMLElement>(`[data-campo="${campo}"]`)
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      el?.querySelector<HTMLElement>('input, select, textarea, button:not([disabled])')?.focus({ preventScroll: true })
+      return
+    }
     const e = validar(step)
     setError(e)
     if (e) arriba.current?.scrollIntoView({ behavior: 'smooth' })
@@ -591,9 +700,9 @@ export function Publish() {
   }, [step])
 
   /**
-   * Tapa las placas de una foto (menos la del tablero, que no tiene y donde se ve el
-   * kilometraje). Si encontró alguna, la Foto pasa a ser la versión tapada; una foto ya
-   * publicada (al editar) deja de usar su ruta y se sube de nuevo, ya censurada.
+   * Tapa las placas de una foto nueva (menos la del tablero, que no tiene y donde se ve el
+   * kilometraje). Si encontró alguna, la Foto pasa a ser la versión tapada. Las que ya estaban
+   * publicadas (al editar) no se vuelven a analizar: se revisaron al subirlas.
    */
   const prepararFoto = (f: Foto) => {
     setTapando((t) => new Set(t).add(f.key))
@@ -613,16 +722,6 @@ export function Publish() {
     })
     trabajosPlacas.current.push(trabajo)
   }
-
-  // Al editar, también se tapan las placas de las fotos que ya estaban publicadas: así, aunque
-  // el dueño no cambie las fotos, el admin las ve censuradas al revisar la edición.
-  useEffect(() => {
-    if (step !== 1 || !editId || cargandoEdicion || existentesRevisadas.current) return
-    existentesRevisadas.current = true
-    angulos.forEach((f, i) => f?.ruta && i !== ANGULOS.length - 1 && prepararFoto(f))
-    extras.forEach((f) => f.ruta && prepararFoto(f))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, editId, cargandoEdicion])
 
   /** Si en el recuadro del tablero se ve el auto por fuera, se avisa (sin bloquear: el detector puede fallar). */
   const revisarTablero = (f: Foto) => {
@@ -650,23 +749,28 @@ export function Publish() {
   }
   const esImagen = (f: File) => /^image\/(jpeg|png|webp)$/.test(f.type)
 
-  const ponerAngulo = (file: File | undefined) => {
-    if (!file || !esImagen(file)) return
+  const ponerAngulo = async (original: File | undefined) => {
+    if (!original || !esImagen(original)) return
+    // El recuadro se lee antes de reducir: mientras tanto se puede tocar otro.
+    const angulo = anguloElegido.current
     setTocado(true)
     setRepetidas(new Set())
     setUsadas(new Set())
-    const foto = nuevaFoto(file)
-    // La foto del motor no es un ángulo obligatorio (va en su propio recuadro) y solo si cabe.
-    if (anguloElegido.current === ANGULOS.length) {
-      if (motorSinLugar) return
+    if (angulo === ANGULOS.length && motorSinLugar) return
+    const reducida = await reducirFoto(original)
+    // La foto del motor no es un ángulo obligatorio (va en su propio recuadro) y solo si cabe;
+    // se revisa otra vez porque mientras se reducía pudieron entrar otras fotos.
+    if (angulo === ANGULOS.length && !motorActual.current && fotosActuales.current.length >= MAX_FOTOS) return
+    const foto = nuevaFoto(reducida)
+    if (angulo === ANGULOS.length) {
       prepararFoto(foto)
       setMotor(foto)
       return
     }
-    if (anguloElegido.current < ANGULOS_CON_AUTO) void revisarAuto(foto)
-    if (anguloElegido.current !== ANGULOS.length - 1) prepararFoto(foto)
+    if (angulo < ANGULOS_CON_AUTO) void revisarAuto(foto)
+    if (angulo !== ANGULOS.length - 1) prepararFoto(foto)
     else revisarTablero(foto)
-    setAngulos((a) => a.map((f, i) => (i === anguloElegido.current ? foto : f)))
+    setAngulos((a) => a.map((f, i) => (i === angulo ? foto : f)))
   }
   /** Cambiar de documento borra lo que se había puesto del anterior. */
   const elegirDocumento = (tipo: Datos['tipoDocumento']) => {
@@ -687,15 +791,21 @@ export function Publish() {
     setDocFoto({ key: crypto.randomUUID(), url: esPdf ? '' : URL.createObjectURL(file), file })
   }
   const docEsPdf = !!docFoto && (docFoto.file ? tipoConstancia(docFoto.file) === 'application/pdf' : !!docFoto.ruta?.endsWith('.pdf'))
-  const agregarExtras = (files: File[]) => {
+  const agregarExtras = async (files: File[]) => {
     const validas = files.filter(esImagen).slice(0, lugaresExtra)
     if (!validas.length) return
     setTocado(true)
     setRepetidas(new Set())
     setUsadas(new Set())
-    const nuevas = validas.map(nuevaFoto)
-    nuevas.forEach(prepararFoto)
-    setExtras((x) => [...x, ...nuevas])
+    // De una en una: cada foto se reduce y entra antes de abrir la siguiente.
+    for (const original of validas) {
+      const reducida = await reducirFoto(original)
+      // Mientras se reducía pudieron entrar otras fotos (otro lote o la del motor).
+      if (fotosActuales.current.length >= MAX_FOTOS) break
+      const foto = nuevaFoto(reducida)
+      prepararFoto(foto)
+      setExtras((x) => [...x, foto])
+    }
   }
 
   const publicar = async () => {
@@ -752,8 +862,12 @@ export function Publish() {
         aire_acondicionado: d.aireAcondicionado,
         condicion_vehiculo: d.condicion,
         id_color: Number(d.idColor),
+        // Con "Otros" se guarda lo que escribió (la BD lo exige justo en ese caso).
+        color_otro: colorSel?.esOtro ? colorOtroLimpio : null,
         id_transmision: Number(d.idTransmision),
+        transmision_otra: transmisionSel?.esOtro ? transmisionOtraLimpia : null,
         id_carroceria: Number(d.idCarroceria),
+        carroceria_otra: carroceriaSel?.esOtro ? carroceriaOtraLimpia : null,
         numero_propietarios_anteriores: Number(d.duenos || 0),
         cilindros: d.cilindros && !esElectrico ? Number(d.cilindros) : null,
         cilindrada: esElectrico ? null : unirMotor(d.litros, d.aspiracion),
@@ -773,7 +887,8 @@ export function Publish() {
         .then((vs) => (vs.every(Boolean) ? registrarHuellas(idGuardada, vs as string[]) : undefined))
         .catch(() => undefined)
       setListo(true)
-      if (account) borrarBorrador(account.id)
+      // Se sale del formulario antes del aviso: al cerrarlo ya no se puede volver a enviar.
+      navigate('/panel', { replace: true })
       openModal(<Exito titulo={titulo} editando={editId != null} aprobada={editandoAprobada} editId={editId} />)
     } catch (ex) {
       setSubida(null)
@@ -884,7 +999,7 @@ export function Publish() {
     ['publicar.brand', marcaNombre],
     ['publicar.model', modeloNombre],
     ['publicar.year', d.anio],
-    ['publicar.transmission', nombre(cat?.transmisiones, d.idTransmision)],
+    ['publicar.transmission', transmisionSel?.esOtro ? transmisionOtraLimpia : nombre(cat?.transmisiones, d.idTransmision)],
     ['publicar.mileage', d.kilometraje ? `${entero(Number(d.kilometraje))} km` : '—'],
     ['publicar.insuranceRecovered', d.recuperado ? t('publicar.yes') : t('publicar.no')],
     ['publicar.originalInvoice', d.facturaOriginal ? t('publicar.yes') : t('publicar.no')],
@@ -893,8 +1008,8 @@ export function Publish() {
     ['publicar.horsepower', d.caballos || '—'],
     ['publicar.engine', unirMotor(d.litros, d.aspiracion) ?? '—'],
     ['publicar.fuel', combustible ? t(combustible.label) : d.combustible || '—'],
-    ['publicar.bodyType', nombre(cat?.carrocerias, d.idCarroceria)],
-    ['publicar.color', nombre(cat?.colores, d.idColor)],
+    ['publicar.bodyType', carroceriaSel?.esOtro ? carroceriaOtraLimpia : nombre(cat?.carrocerias, d.idCarroceria)],
+    ['publicar.color', colorSel?.esOtro ? colorOtroLimpio : nombre(cat?.colores, d.idColor)],
     ['publicar.previousOwners', d.duenos || '0'],
     ['publicar.condition', condicion ? t(condicion.label) : '—'],
     // Privado: solo aquí y para el admin; no sale en el anuncio.
@@ -910,6 +1025,7 @@ export function Publish() {
 
   return (
     <div className="wrap" style={{ maxWidth: 980 }} ref={arriba}>
+      <CargandoBloqueo visible={publicando} />
       <div className="pagehead">
         <div>
           <h1>{editId ? t('publicar.editTitle') : t('publicar.title')}</h1>
@@ -940,16 +1056,6 @@ export function Publish() {
           {t('publicar.rejectedReason', { motivo: rechazoTraducido })}
         </div>
       )}
-      {conBorrador && (
-        <div className="note info ink" style={{ marginBottom: 'var(--s-4)', display: 'flex', gap: 'var(--s-3)', alignItems: 'center', flexWrap: 'wrap' }}>
-          <span className="grow" style={{ minWidth: 200 }}>
-            {t('publicar.draftRestored')}
-          </span>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={empezarDeCero}>
-            {t('publicar.draftDiscard')}
-          </button>
-        </div>
-      )}
       {duplicarId != null && (
         <div className="note info ink" style={{ marginBottom: 'var(--s-4)' }}>
           {t('publicar.duplicating')}
@@ -970,20 +1076,20 @@ export function Publish() {
               </p>
               <div className="label">{t('publicar.sectionVehicleInfo')}</div>
               <div className="grid3">
-                <Campo id="idMarca" label={t('publicar.brand')}>
+                <Campo id="idMarca" label={t('publicar.brand')} {...validacion('idMarca')}>
                   {select('idMarca', cat.marcas, t('publicar.selectBrand'))}
                   {marcaSel?.esOtro && <input className="input" disabled={bloqueado('idMarca')} placeholder={t('publicar.enterBrand')} maxLength={60} value={d.marcaOtra} onChange={(e) => set('marcaOtra', e.target.value)} />}
                 </Campo>
-                <Campo id="idModelo" label={t('publicar.model')}>
+                <Campo id="idModelo" label={t('publicar.model')} {...validacion('idModelo')}>
                   {select('idModelo', cat.modelos.filter((m) => String(m.idMarca) === d.idMarca), marcaSel ? t('publicar.selectModel') : t('publicar.chooseBrandFirst'), !marcaSel)}
                   {modeloSel?.esOtro && <input className="input" disabled={bloqueado('idModelo')} placeholder={t('publicar.enterModel')} maxLength={60} value={d.modeloOtro} onChange={(e) => set('modeloOtro', e.target.value)} />}
                 </Campo>
-                <Campo id="anio" label={t('publicar.year')}>
+                <Campo id="anio" label={t('publicar.year')} {...validacion('anio')}>
                   {opciones('anio', anios.map((a) => ({ valor: String(a), texto: String(a) })), t('publicar.selectYear'))}
                 </Campo>
               </div>
               <div className="grid3">
-                <Campo label={t('publicar.transmission')}>
+                <Campo label={t('publicar.transmission')} {...validacion('idTransmision')}>
                   <div className="seg" style={{ alignSelf: 'flex-start' }}>
                     {cat.transmisiones.map((t) => (
                       <button type="button" key={t.id} disabled={bloqueado('idTransmision')} className={d.idTransmision === String(t.id) ? 'on' : ''} aria-pressed={d.idTransmision === String(t.id)} onClick={() => set('idTransmision', String(t.id))}>
@@ -991,51 +1097,121 @@ export function Publish() {
                       </button>
                     ))}
                   </div>
+                  {transmisionSel?.esOtro && (
+                    <OtroValor
+                      id="transmisionOtra"
+                      label={t('publicar.transmissionOtherLabel')}
+                      placeholder={t('publicar.transmissionOtherPlaceholder')}
+                      value={d.transmisionOtra}
+                      disabled={bloqueado('idTransmision')}
+                      enfocar={enfocarOtro}
+                      onChange={(v) => set('transmisionOtra', v)}
+                      onSalir={() => {
+                        if (d.transmisionOtra !== transmisionOtraLimpia) set('transmisionOtra', transmisionOtraLimpia)
+                        marcar('idTransmision')
+                      }}
+                    />
+                  )}
                 </Campo>
-                <Campo id="kilometraje" label={t('publicar.mileage')}>
+                <Campo id="kilometraje" label={t('publicar.mileage')} {...validacion('kilometraje', true)}>
                   <input className="input" id="kilometraje" disabled={bloqueado('kilometraje')} inputMode="numeric" placeholder="45,000" value={d.kilometraje ? entero(Number(d.kilometraje)) : ''} onChange={(e) => set('kilometraje', digitos(e.target.value, 7))} />
                 </Campo>
               </div>
               <div className="label" style={{ marginTop: 'var(--s-2)' }}>
                 {t('publicar.sectionClassification')}
               </div>
-              <div className="grid3">
-                <Campo id="idCarroceria" label={t('publicar.bodyType')}>
-                  {select('idCarroceria', cat.carrocerias, t('publicar.select'))}
-                </Campo>
-                <Campo id="idColor" label={t('publicar.color')}>
-                  {select('idColor', cat.colores, t('publicar.select'))}
-                </Campo>
-                <Campo id="duenos" label={t('publicar.previousOwners')}>
-                  {opciones(
-                    'duenos',
-                    Array.from({ length: DUENOS_MAX + 1 }, (_, n) => ({ valor: String(n), texto: n === DUENOS_MAX ? t('publicar.ownersOrMore', { n }) : String(n) })),
-                    t('publicar.select'),
-                  )}
-                </Campo>
-              </div>
-              <div className="grid3">
-                <Campo label={t('publicar.condition')}>
-                  <div className="seg" style={{ alignSelf: 'flex-start' }}>
-                    {CONDICIONES.map((c) => (
-                      <button type="button" key={c.valor} disabled={bloqueado('condicion')} className={d.condicion === c.valor ? 'on' : ''} aria-pressed={d.condicion === c.valor} onClick={() => set('condicion', c.valor)}>
-                        {t(c.label)}
-                      </button>
-                    ))}
+              {/* Dos columnas independientes: a la izquierda Tipo de carro, Dueños y Condición seguidos; a la
+                  derecha el Color (puede ocupar varias filas sin dejar hueco a la izquierda). */}
+              <div className="clasif">
+                <div className="clasif-izq">
+                  <Campo id="idCarroceria" label={t('publicar.bodyType')} {...validacion('idCarroceria')}>
+                    {select('idCarroceria', cat.carrocerias, t('publicar.select'))}
+                    {carroceriaSel?.esOtro && (
+                      <OtroValor
+                        id="carroceriaOtra"
+                        label={t('publicar.bodyTypeOtherLabel')}
+                        placeholder={t('publicar.bodyTypeOtherPlaceholder')}
+                        value={d.carroceriaOtra}
+                        disabled={bloqueado('idCarroceria')}
+                        enfocar={enfocarOtro}
+                        onChange={(v) => set('carroceriaOtra', v)}
+                        onSalir={() => {
+                          if (d.carroceriaOtra !== carroceriaOtraLimpia) set('carroceriaOtra', carroceriaOtraLimpia)
+                          marcar('idCarroceria')
+                        }}
+                      />
+                    )}
+                  </Campo>
+                  <Campo id="duenos" label={t('publicar.previousOwners')} {...validacion('duenos')}>
+                    {opciones(
+                      'duenos',
+                      // Sin "0": todo auto seminuevo o usado tuvo al menos un dueño.
+                      Array.from({ length: DUENOS_MAX }, (_, i) => i + 1).map((n) => ({ valor: String(n), texto: n === DUENOS_MAX ? t('publicar.ownersOrMore', { n }) : String(n) })),
+                      t('publicar.select'),
+                    )}
+                  </Campo>
+                  <Campo label={t('publicar.condition')} {...validacion('condicion')}>
+                    <div className="seg" style={{ alignSelf: 'flex-start' }}>
+                      {CONDICIONES.map((c) => (
+                        <button type="button" key={c.valor} disabled={bloqueado('condicion')} className={d.condicion === c.valor ? 'on' : ''} aria-pressed={d.condicion === c.valor} onClick={() => set('condicion', c.valor)}>
+                          {t(c.label)}
+                        </button>
+                      ))}
+                    </div>
+                  </Campo>
+                </div>
+                {/* Círculos de color como la app (DatosStep.kt); "Otros" pide escribir el color. */}
+                <Campo label={t('publicar.color')} className="colorcampo" {...validacion('idColor')}>
+                  <div className="swatches" role="radiogroup" aria-label={t('publicar.color')}>
+                    {cat.colores.map((c) => {
+                      const sel = d.idColor === String(c.id)
+                      return (
+                        <button
+                          type="button"
+                          key={c.id}
+                          role="radio"
+                          aria-checked={sel}
+                          aria-label={nombreCatalogo(c.nombre)}
+                          disabled={bloqueado('idColor')}
+                          className={`swatch ${sel ? 'on' : ''} ${c.esOtro ? 'otro' : ''}`}
+                          onClick={() => set('idColor', String(c.id))}
+                        >
+                          <span className="swdot" style={c.esOtro ? undefined : { background: COLORES_HEX[c.nombre] ?? 'var(--border-muted)' }}>
+                            {c.esOtro && <Icon name="plus" size={16} />}
+                          </span>
+                          <span className="name">{nombreCatalogo(c.nombre)}</span>
+                        </button>
+                      )
+                    })}
                   </div>
+                  {colorSel?.esOtro && (
+                    <OtroValor
+                      id="colorOtro"
+                      label={t('publicar.colorOtherLabel')}
+                      placeholder={t('publicar.colorOtherPlaceholder')}
+                      value={d.colorOtro}
+                      disabled={bloqueado('idColor')}
+                      enfocar={enfocarOtro}
+                      onChange={(v) => set('colorOtro', v)}
+                      onSalir={() => {
+                        if (d.colorOtro !== colorOtroLimpio) set('colorOtro', colorOtroLimpio)
+                        marcar('idColor')
+                      }}
+                    />
+                  )}
                 </Campo>
               </div>
               <div className="label" style={{ marginTop: 'var(--s-2)' }}>
                 {t('publicar.sectionAdditionalInfo')}
               </div>
               <div className="grid3">
-                <Campo id="combustible" label={t('publicar.fuel')}>
+                <Campo id="combustible" label={t('publicar.fuel')} {...validacion('combustible')}>
                   {opciones('combustible', COMBUSTIBLES.map((c) => ({ valor: c.valor, texto: t(c.label) })), t('publicar.select'))}
                 </Campo>
-                <Campo id="cilindros" label={t('publicar.cylinders')}>
+                <Campo id="cilindros" label={t('publicar.cylinders')} {...validacion('cilindros')}>
                   {opciones('cilindros', CILINDROS.map((n) => ({ valor: String(n), texto: String(n) })), esElectrico ? t('publicar.notApplicable') : t('publicar.select'), esElectrico)}
                 </Campo>
-                <Campo id="litros" label={t('publicar.engineLiters')}>
+                <Campo id="litros" label={t('publicar.engineLiters')} {...validacion('litros', true)}>
                   <input
                     className="input"
                     id="litros"
@@ -1048,7 +1224,7 @@ export function Publish() {
                 </Campo>
               </div>
               <div className="grid3">
-                <Campo id="aspiracion" label={t('publicar.aspiration')}>
+                <Campo id="aspiracion" label={t('publicar.aspiration')} {...validacion('aspiracion')}>
                   {opciones('aspiracion', ASPIRACIONES.map((a) => ({ valor: a.valor, texto: t(a.label) })), esElectrico ? t('publicar.notApplicable') : t('publicar.select'), esElectrico)}
                 </Campo>
                 <Campo id="caballos" label={t('publicar.horsepowerOptional')}>
@@ -1094,7 +1270,7 @@ export function Publish() {
                 {t('publicar.documentHint')}
               </p>
               <div className="grid3">
-                <Campo id="tipoDocumento" label={t('publicar.documentType')}>
+                <Campo id="tipoDocumento" label={t('publicar.documentType')} {...validacion('tipoDocumento')}>
                   <select
                     className="input"
                     id="tipoDocumento"
@@ -1111,7 +1287,7 @@ export function Publish() {
                   </select>
                 </Campo>
                 {(d.tipoDocumento === 'vin' || d.tipoDocumento === 'placa') && (
-                  <Campo id="documentoTexto" label={t(d.tipoDocumento === 'vin' ? 'publicar.vin' : 'publicar.docPlate')}>
+                  <Campo id="documentoTexto" label={t(d.tipoDocumento === 'vin' ? 'publicar.vin' : 'publicar.docPlate')} {...validacion('documentoTexto', true)}>
                     <input
                       className="input"
                       id="documentoTexto"
@@ -1123,7 +1299,7 @@ export function Publish() {
                   </Campo>
                 )}
                 {esDocumentoFoto(d.tipoDocumento) && (
-                  <Campo label={t('publicar.documentPhoto')}>
+                  <Campo label={t('publicar.documentPhoto')} {...validacion('documentoTexto')}>
                     {docFoto ? (
                       <div
                         className="photoslot filled"
@@ -1173,7 +1349,7 @@ export function Publish() {
                 </span>
               </div>
               <p className="muted text-sm">
-                {t('publicar.platesHidden')}
+                {t(TAPA_PLACAS_DISPONIBLE ? 'publicar.platesHidden' : 'publicar.platesAvoid')}
               </p>
               <div className="photogrid">
                 {angulos.map((f, i) => (
@@ -1247,7 +1423,7 @@ export function Publish() {
                 onDrop={(e) => {
                   e.preventDefault()
                   setArrastrando(false)
-                  agregarExtras([...e.dataTransfer.files])
+                  void agregarExtras([...e.dataTransfer.files])
                 }}
               >
                 <Icon name="upload" size={24} />
@@ -1256,21 +1432,21 @@ export function Publish() {
                   {t('publicar.dropHint')}
                 </span>
               </button>
-              <input ref={anguloInput} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => (ponerAngulo(e.target.files?.[0]), (e.target.value = ''))} />
+              <input ref={anguloInput} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => (void ponerAngulo(e.target.files?.[0]), (e.target.value = ''))} />
               <input
                 ref={extrasInput}
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 multiple
                 hidden
-                onChange={(e) => (agregarExtras([...(e.target.files ?? [])]), (e.target.value = ''))}
+                onChange={(e) => (void agregarExtras([...(e.target.files ?? [])]), (e.target.value = ''))}
               />
             </section>
           )}
 
           {step === 2 && (
             <section className="card col card-pad gap-4">
-              <Campo id="desc" label={t('publicar.descriptionTitle')}>
+              <Campo id="desc" label={t('publicar.descriptionTitle')} {...validacion('descripcion', true)}>
                 <textarea className="input" id="desc" placeholder={t('publicar.descriptionPlaceholder')} maxLength={2000} value={d.descripcion} onChange={(e) => set('descripcion', e.target.value)} />
               </Campo>
               <Campo id="imp" label={t('publicar.imperfectionsTitle')}>
@@ -1281,7 +1457,7 @@ export function Publish() {
                 <b>{t('publicar.tipBold')}</b>
                 {t('publicar.tipAfter')}
               </div>
-              <Campo id="precio" label={t('publicar.price')}>
+              <Campo id="precio" label={t('publicar.price')} {...validacion('precio', true)}>
                 <input className="input" id="precio" inputMode="numeric" placeholder="250,000" value={d.precio ? entero(Number(d.precio)) : ''} onChange={(e) => set('precio', digitos(e.target.value, 10))} />
               </Campo>
               {sugerencia === 'cargando' ? (
@@ -1400,14 +1576,14 @@ export function Publish() {
   )
 }
 
-/** Aviso de éxito (SuccessOverlay de la app). */
+/** Aviso de éxito (SuccessOverlay de la app). Se muestra ya en Mi panel. */
 function Exito({ titulo, editando, aprobada, editId }: { titulo: string; editando: boolean; aprobada: boolean; editId: number | null }) {
   const { closeModal } = useUi()
   const { t } = useI18n()
   const navigate = useNavigate()
   const ir = (to: string) => {
     closeModal()
-    navigate(to, { replace: true })
+    navigate(to)
   }
   const mensaje = !editando
     ? t('publicar.successMessage', { titulo })
@@ -1415,25 +1591,20 @@ function Exito({ titulo, editando, aprobada, editId }: { titulo: string; editand
       ? t('publicar.successEditMessage', { titulo })
       : t('publicar.successResubmitMessage', { titulo })
   return (
-    <div className="modal" style={{ textAlign: 'center', alignItems: 'center' }}>
+    <div className="modal centrada">
       <span className="nic done-icon">
         <Icon name="check" size={30} />
       </span>
       <ModalHead title={editando && !aprobada ? t('publicar.successResubmitTitle') : t('publicar.successTitle')} sub={mensaje} />
-      <div className="grid2" style={{ width: '100%' }}>
-        <button className="btn btn-ghost" onClick={() => ir('/panel')}>
-          {t('publicar.goDashboard')}
+      {editId != null ? (
+        <button className="btn btn-primary btn-block" onClick={() => ir(`/vehiculo/${editId}`)}>
+          {t('publicar.viewListing')}
         </button>
-        {editId != null ? (
-          <button className="btn btn-primary" onClick={() => ir(`/vehiculo/${editId}`)}>
-            {t('publicar.viewListing')}
-          </button>
-        ) : (
-          <button className="btn btn-primary" onClick={() => ir('/')}>
-            {t('common.goHome')}
-          </button>
-        )}
-      </div>
+      ) : (
+        <button className="btn btn-primary btn-block" onClick={() => ir('/')}>
+          {t('common.goHome')}
+        </button>
+      )}
     </div>
   )
 }

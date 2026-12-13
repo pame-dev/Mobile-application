@@ -25,6 +25,7 @@ export function ProfileHeader({
   info,
   actions,
   coverAction,
+  back,
 }: {
   name: string
   avatarUrl: string | null
@@ -38,6 +39,8 @@ export function ProfileHeader({
   info?: ReactNode
   actions?: ReactNode
   coverAction?: ReactNode
+  /** Flecha de regresar: va en la esquina superior izquierda de la portada (no sola encima). */
+  back?: ReactNode
 }) {
   const { openModal, closeModal } = useUi()
   const { t } = useI18n()
@@ -50,6 +53,7 @@ export function ProfileHeader({
     <>
       <div className="cover">
         {coverUrl && !portadaFallo && <img src={coverUrl} alt="" onError={() => setPortadaFallo(true)} />}
+        {back && <div className="coverback">{back}</div>}
         {coverAction}
       </div>
       <div className="ownhead">
@@ -89,6 +93,7 @@ export function Inventory({ cars, title, emptyText }: { cars: Car[]; title: stri
   const { t } = useI18n()
   const lista = useMemo(() => alFinalLosVendidos(filtrarCars(cars, filtros, q, orden)), [cars, filtros, q, orden])
   const filtrando = !!q.trim() || hayFiltros(filtros)
+  const vendidos = cars.filter((c) => c.status === 'Vendido').length
 
   return (
     <div>
@@ -98,7 +103,10 @@ export function Inventory({ cars, title, emptyText }: { cars: Car[]; title: stri
           <p className="muted">
             {filtrando
               ? t('perfil.ofTotal', { n: lista.length, total: t(cars.length === 1 ? 'perfil.vehiclesOne' : 'perfil.vehiclesMany', { n: cars.length }) })
-              : t(cars.length === 1 ? 'perfil.vehiclesOne' : 'perfil.vehiclesMany', { n: cars.length })}
+              : vendidos > 0
+                ? // Con vendidos, igual que el encabezado: cuántos siguen en venta y cuántos ya se vendieron.
+                  t(vendidos === 1 ? 'perfil.forSaleSoldOne' : 'perfil.forSaleSoldMany', { a: cars.length - vendidos, v: vendidos })
+                : t(cars.length === 1 ? 'perfil.vehiclesOne' : 'perfil.vehiclesMany', { n: cars.length })}
           </p>
         </div>
         {cars.length > 0 && (

@@ -43,16 +43,18 @@ import { EVENTO_CAMBIOS, useRecargar, type Tabla } from '../../lib/tiempoReal'
 import { ExportarAdmin } from './ReporteAdmin'
 import { Verificaciones } from './Verificaciones'
 import { RevisarRepuveModal } from './RevisarRepuve'
-import { ConfigPagos, montoPago, RevisarPagoModal, useVerComprobante } from './PagosDestacado'
-import { AdminHead, Badge, DocumentoVehiculoAdmin, estadoAdmin, etiquetaEstado, fecha, Ini, LineChart, PairBars, propuestaPendiente, ReasonModal, SearchBox, Tabs, useAccionesReporte, useModeracion, esReporteDeCuenta, type TabReportes } from './AdminParts'
+import { ConfigPagos, ConfigPagosLectura, montoPago, RevisarPagoModal, useVerComprobante } from './PagosDestacado'
+import { AdminHead, Badge, BADGE, DocumentoVehiculoAdmin, estadoAdmin, etiquetaEstado, fecha, Ini, LineChart, PairBars, propuestaPendiente, ReasonModal, SearchBox, Tabs, useAccionesReporte, useModeracion, esReporteDeCuenta, type TabReportes } from './AdminParts'
+import { CargandoBloqueo } from '../../components/CargandoBloqueo'
 
 type Seccion = 'inicio' | 'usuarios' | 'vehiculos' | 'reportes' | 'destacados' | 'verificacion'
 
 /** Secciones que ve cada rol de panel (rol_panel en la BD); el administrador, todas. Igual que AdminSection.delRol en la app. */
+// Ordenadas por lo que más se revisa; la primera es la de entrada de cada rol.
 function seccionesDelRol(rol: string | null): Seccion[] {
-  if (rol === 'moderador_publicaciones') return ['usuarios', 'vehiculos', 'reportes']
-  if (rol === 'moderador_verificaciones') return ['destacados', 'verificacion']
-  return ['inicio', 'usuarios', 'vehiculos', 'reportes', 'destacados', 'verificacion']
+  if (rol === 'moderador_publicaciones') return ['vehiculos', 'reportes', 'usuarios']
+  if (rol === 'moderador_verificaciones') return ['verificacion', 'destacados']
+  return ['inicio', 'vehiculos', 'reportes', 'verificacion', 'destacados', 'usuarios']
 }
 
 /** Todo lo que necesita el panel; se recarga después de cada acción. */
@@ -208,13 +210,14 @@ export function Admin() {
     destacados: datos?.destacados.filter((d) => d.estado_solicitud === 'pendiente').length ?? 0,
     verificacion: datos?.verificaciones.filter((v) => v.estado === 'pendiente').length ?? 0,
   }
+  // Mismo orden que seccionesDelRol; cada sección con su número de pendientes.
   const items = ([
-    ['inicio', 'admin.sec.home', 'home'],
-    ['usuarios', 'admin.sec.users', 'users'],
+    ['inicio', 'admin.sec.home', 'chart'],
     ['vehiculos', 'admin.sec.vehicles', 'car', pendientes.vehiculos],
     ['reportes', 'admin.sec.reports', 'flag', pendientes.reportes],
-    ['destacados', 'admin.sec.featured', 'star', pendientes.destacados],
     ['verificacion', 'admin.sec.verification', 'shield', pendientes.verificacion],
+    ['destacados', 'admin.sec.featured', 'star', pendientes.destacados],
+    ['usuarios', 'admin.sec.users', 'users'],
   ] as [Seccion, Clave, IconName, number?][]).filter(([k]) => permitidas.includes(k))
   const ir = (s: Seccion, filtro?: string) => navigate((s === 'inicio' ? '/admin' : `/admin/${s}`) + (filtro ? `?${filtro}` : ''))
   /** Navega y, si el panel móvil estaba abierto, lo cierra. */
@@ -267,6 +270,7 @@ export function Admin() {
         <button className="iconbtn sideclose" aria-label={t('nav.closeMenu')} onClick={cerrarMenu}>
           <Icon name="x" size={18} />
         </button>
+        <span className="sidegrupo">{t('admin.groupPanel')}</span>
         {items.map(([k, clave, i, n]) => (
           <button key={k} className={`it ${seccion === k ? 'on' : ''}`} onClick={() => elegir(() => ir(k))}>
             <Icon name={i} />
@@ -276,32 +280,34 @@ export function Admin() {
         ))}
         {/* Minimenú del administrador: siempre visible al fondo de la barra. */}
         <nav className="adminmenu" aria-label={t('nav.myAccount')}>
+          <span className="sidegrupo">{t('admin.groupAccount')}</span>
+          {/* Tocar el nombre lleva a Mi perfil; Notificaciones y Configuración van como íconos. */}
           <div className="amhead">
-            <Ini name={account.nombre} src={publicUrl(account.fotoPerfil)} />
-            <div style={{ minWidth: 0 }}>
-              <b>{account.nombre}</b>
-              <span>{t(account.esAdmin ? 'admin.administrator' : 'admin.moderator')}</span>
-            </div>
+            <button className="amperfil" aria-label={t('nav.myProfile')} onClick={() => elegir(() => navigate('/perfil'))}>
+              <Ini name={account.nombre} src={publicUrl(account.fotoPerfil)} />
+              <span style={{ minWidth: 0 }}>
+                <b>{account.nombre}</b>
+                <span>{t(account.esAdmin ? 'admin.administrator' : 'admin.moderator')}</span>
+              </span>
+            </button>
+            <button
+              className="iconbtn amicono"
+              aria-label={sinLeer ? t('nav.notificationsUnread', { n: sinLeer }) : t('nav.notifications')}
+              onClick={() => elegir(() => navigate('/notificaciones'))}
+            >
+              <Icon name="bell" size={18} />
+              {sinLeer > 0 && <span className="dot">{sinLeer > 99 ? '99+' : sinLeer}</span>}
+            </button>
+            <button className="iconbtn amicono" aria-label={t('nav.settings')} onClick={() => elegir(() => navigate('/configuracion'))}>
+              <Icon name="settings" size={18} />
+            </button>
           </div>
           <hr />
+          {/* Sale del panel a la página principal de Karsy (no es el Resumen del panel). */}
           <button className="it" onClick={() => elegir(() => navigate('/'))}>
-            <Icon name="home" />
+            <Icon name="globe" />
             {t('admin.backHome')}
           </button>
-          <button className="it" onClick={() => elegir(() => navigate('/notificaciones'))}>
-            <Icon name="bell" />
-            {t('nav.notifications')}
-            {sinLeer > 0 && <span className="cnt">{sinLeer > 99 ? '99+' : sinLeer}</span>}
-          </button>
-          <button className="it" onClick={() => elegir(() => navigate('/perfil'))}>
-            <Icon name="user" />
-            {t('nav.myProfile')}
-          </button>
-          <button className="it" onClick={() => elegir(() => navigate('/configuracion'))}>
-            <Icon name="settings" />
-            {t('nav.settings')}
-          </button>
-          <hr />
           <button className="it danger" onClick={() => elegir(() => openModal(<LogoutModal />))}>
             <Icon name="logout" />
             {t('nav.logout')}
@@ -360,8 +366,8 @@ function Inicio({ nombre, stats, verificaciones, rango, setRango, ir }: { nombre
       [stats.lotesNuevos, plural(stats.lotesNuevos, 'admin.alertLotsOne', 'admin.alertLotsMany', { d: rango }), 'usuarios', '#3B82F6', 'tipo=lote'],
       [stats.suspendidasSinVer, plural(stats.suspendidasSinVer, 'admin.alertSuspendedOne', 'admin.alertSuspendedMany'), 'usuarios', '#98A2B3', 'tipo=suspendido'],
       // Se quitan cuando el admin abre ese filtro en Vehículos (admin_marcar_vistas).
-      [stats.deshabilitadasSinVer, plural(stats.deshabilitadasSinVer, 'admin.alertDisabledOne', 'admin.alertDisabledMany'), 'vehiculos', '#98A2B3', 'estado=Deshabilitado'],
-      [stats.pausadasSinVer, plural(stats.pausadasSinVer, 'admin.alertPausedOne', 'admin.alertPausedMany'), 'vehiculos', '#98A2B3', 'estado=Pausado'],
+      [stats.deshabilitadasSinVer, plural(stats.deshabilitadasSinVer, 'admin.alertDisabledOne', 'admin.alertDisabledMany'), 'vehiculos', '#98A2B3', 'estado=Bloqueadas'],
+      [stats.pausadasSinVer, plural(stats.pausadasSinVer, 'admin.alertPausedOne', 'admin.alertPausedMany'), 'vehiculos', '#98A2B3', 'estado=Inactivas'],
     ] as [number, string, Seccion, string, string?][]
   ).filter(([n]) => n > 0)
 
@@ -521,17 +527,36 @@ function useSuspender(listo: (m: string) => void) {
   }
 }
 
-function UserDetail({ c, selfId, listo }: { c: CuentaAdmin; selfId: string; listo: (m: string) => void }) {
+/** Publicaciones de una cuenta por estado, para el detalle: "2 activas, 1 vendida, 1 pausada". */
+const DESGLOSE: [string[], Clave, Clave][] = [
+  // Con cambios en revisión sigue a la venta: cuenta como activa.
+  [['Activo', 'Cambios pendientes'], 'admin.bdActiveOne', 'admin.bdActiveMany'],
+  [['Vendido'], 'admin.bdSoldOne', 'admin.bdSoldMany'],
+  [['Pausado'], 'admin.bdPausedOne', 'admin.bdPausedMany'],
+  [['Deshabilitado'], 'admin.bdDisabledOne', 'admin.bdDisabledMany'],
+  [['Pendiente'], 'admin.bdReviewOne', 'admin.bdReviewMany'],
+  [['Rechazado'], 'admin.bdRejectedOne', 'admin.bdRejectedMany'],
+]
+
+function UserDetail({ c, selfId, listo, autos }: { c: CuentaAdmin; selfId: string; listo: (m: string) => void; autos: { car: Car; row: AnuncioRow }[] }) {
   const { closeModal, toast } = useUi()
   const { t } = useI18n()
   const navigate = useNavigate()
   const { suspender, reactivar } = useSuspender(listo)
   const [busy, setBusy] = useState(false)
   const suspendida = c.estado_cuenta === 'suspendida'
+  // Total y desglose por estado (el perfil público solo muestra activas y vendidas).
+  const estados = autos.map((a) => estadoAdmin(a.row, a.car))
+  const partes = DESGLOSE.flatMap(([incluye, uno, varios]) => {
+    const n = estados.filter((e) => incluye.includes(e)).length
+    return n ? [t(n === 1 ? uno : varios, { n })] : []
+  })
+  const publicaciones = partes.length ? `${c.publicaciones} (${partes.join(', ')})` : String(c.publicaciones)
   // No se puede suspender a otro administrador ni a uno mismo.
   const puede = !c.es_admin && c.id_cuenta !== selfId
   return (
     <div className="modal">
+      <CargandoBloqueo visible={busy} />
       <ModalHead title={t('admin.userDetail')} />
       <div className="row">
         <Ini name={c.nombre_mostrar} src={publicUrl(c.foto_perfil)} />
@@ -542,13 +567,13 @@ function UserDetail({ c, selfId, listo }: { c: CuentaAdmin; selfId: string; list
           </div>
         </div>
       </div>
-      <div className="ficha" style={{ gridTemplateColumns: '1fr 1fr' }}>
+      <div className="ficha dos">
         {(
           [
             [t('admin.accountType'), c.es_admin ? t('admin.typeAdmin', { type: tipoCuenta(c) }) : tipoCuenta(c)],
             [t('admin.status'), etiquetaEstado(estadoCuenta(c))],
             [t('admin.registrationDate'), fecha(c.fecha_creacion)],
-            [t('admin.listings'), t('admin.listingsCount', { n: c.publicaciones, a: c.activas })],
+            [t('admin.listings'), publicaciones],
             [t('admin.location'), [c.municipio, c.estado].filter(Boolean).join(', ') || '—'],
             ...(c.tipo_cuenta === 'lote' ? [[t('admin.manager'), c.responsable || '—']] : []),
           ] as [string, string][]
@@ -603,7 +628,7 @@ function Usuarios({ datos, selfId, listo, onVisto }: { datos: Datos; selfId: str
   const [q, setQ] = useState('')
   // Desde "Requiere atención" (o el enlace viejo /admin/lotes) llega con ?tipo=lote o ?tipo=suspendido.
   const [params] = useSearchParams()
-  const [tab, setTab] = useState<'todos' | 'particular' | 'lote' | 'suspendido'>(() => {
+  const [tab, setTab] = useState<'todos' | 'particular' | 'lote' | 'activo' | 'suspendido'>(() => {
     const tipo = params.get('tipo')
     return tipo === 'lote' || tipo === 'suspendido' ? tipo : 'todos'
   })
@@ -613,8 +638,14 @@ function Usuarios({ datos, selfId, listo, onVisto }: { datos: Datos; selfId: str
   }, [tab, onVisto, toast])
   const c = datos.cuentas
   const lista = c
-    .filter((x) => (tab === 'todos' ? true : tab === 'suspendido' ? x.estado_cuenta === 'suspendida' : x.tipo_cuenta === tab))
-    .filter((x) => !q.trim() || `${x.nombre_mostrar} ${x.correo}`.toLowerCase().includes(q.trim().toLowerCase()))
+    .filter((x) =>
+      tab === 'todos' ? true : tab === 'suspendido' ? x.estado_cuenta === 'suspendida' : tab === 'activo' ? x.estado_cuenta !== 'suspendida' : x.tipo_cuenta === tab,
+    )
+    // Igual que la app: también busca por responsable del lote y ubicación (municipio, estado).
+    .filter((x) => {
+      const texto = [x.nombre_mostrar, x.correo, x.responsable, x.municipio, x.estado].filter(Boolean).join(' ')
+      return !q.trim() || texto.toLowerCase().includes(q.trim().toLowerCase())
+    })
   return (
     <>
       <AdminHead title={t('admin.sec.users')} desc={t('admin.usersDesc')} right={<SearchBox value={q} onChange={setQ} placeholder={t('admin.usersSearch')} />} />
@@ -625,6 +656,7 @@ function Usuarios({ datos, selfId, listo, onVisto }: { datos: Datos; selfId: str
           ['todos', t('admin.withCount', { label: t('admin.all'), n: c.length })],
           ['particular', t('admin.withCount', { label: t('admin.individual'), n: c.filter((x) => x.tipo_cuenta === 'particular').length })],
           ['lote', t('admin.withCount', { label: t('admin.lot'), n: c.filter((x) => x.tipo_cuenta === 'lote').length })],
+          ['activo', t('admin.withCount', { label: t('admin.st.active'), n: c.filter((x) => x.estado_cuenta !== 'suspendida').length })],
           ['suspendido', t('admin.withCount', { label: t('admin.st.suspended'), n: c.filter((x) => x.estado_cuenta === 'suspendida').length })],
         ]}
       />
@@ -657,7 +689,7 @@ function Usuarios({ datos, selfId, listo, onVisto }: { datos: Datos; selfId: str
                 </td>
                 <td className="num" data-label={t('admin.registrationDate')}>{fecha(x.fecha_creacion)}</td>
                 <td>
-                  <button className="btn btn-ghost btn-sm" onClick={() => openModal(<UserDetail c={x} selfId={selfId} listo={listo} />)}>
+                  <button className="btn btn-ghost btn-sm" onClick={() => openModal(<UserDetail c={x} selfId={selfId} listo={listo} autos={datos.autos.filter((a) => a.car.ownerId === x.id_cuenta)} />)}>
                     {t('admin.viewDetail')}
                   </button>
                 </td>
@@ -715,6 +747,7 @@ function VehicleReview({ car: aprobado, row: filaAprobada, listo }: { car: Car; 
 
   return (
     <div className="modal wide">
+      <CargandoBloqueo visible={busy} />
       <ModalHead title={t('admin.vehicleDetail')} sub={`${t('admin.listingNumber', { n: car.id })} · ${car.ownerName}`} />
       <CarPhoto src={car.imageUrl} alt={`${car.brand} ${car.model}`} style={{ height: 220, borderRadius: 'var(--r-md)' }} />
       <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
@@ -817,8 +850,10 @@ function VehicleReview({ car: aprobado, row: filaAprobada, listo }: { car: Car; 
               {t('admin.viewListing')}
             </button>
             <span />
+            {/* Como la app: solo se deshabilita una publicación activa; una deshabilitada se puede habilitar. */}
             {row.aprobada &&
               (habilitada ? (
+                row.estado_publicacion === 'activa' && (
                 <button
                   className="btn btn-danger"
                   onClick={() =>
@@ -839,6 +874,7 @@ function VehicleReview({ car: aprobado, row: filaAprobada, listo }: { car: Car; 
                 >
                   {t('admin.disable')}
                 </button>
+                )
               ) : (
                 <button className="btn btn-primary" disabled={busy} onClick={() => correr(() => setCarEnabled(car.id, true, 'Habilitada desde el panel.'), t('admin.msgEnabled'))}>
                   {t('admin.enable')}
@@ -851,7 +887,20 @@ function VehicleReview({ car: aprobado, row: filaAprobada, listo }: { car: Car; 
   )
 }
 
-const FILTROS_VEHICULO = ['Todos', 'Pendiente', 'Cambios pendientes', 'Activo', 'Rechazado', 'Deshabilitado', 'Pausado', 'Vendido'] as const
+// Estados agrupados por lo que el equipo hace con ellos (la columna Estado da el detalle).
+// "Por revisar" es la vista inicial: es lo que el equipo necesita revisar.
+type FiltroVehiculo = 'Por revisar' | 'Publicadas' | 'Bloqueadas' | 'Inactivas' | 'Todas'
+const FILTROS_VEHICULO: [FiltroVehiculo, Clave, string[] | null][] = [
+  ['Por revisar', 'admin.toReview', ['Pendiente', 'Cambios pendientes']],
+  ['Publicadas', 'admin.fPublished', ['Activo']],
+  // Las detuvo el equipo.
+  ['Bloqueadas', 'admin.fBlocked', ['Rechazado', 'Deshabilitado']],
+  // Las detuvo el dueño.
+  ['Inactivas', 'admin.fInactive', ['Pausado', 'Vendido']],
+  ['Todas', 'admin.fAll', null],
+]
+/** En "Por revisar" la fila dice si es nueva o una edición. */
+const ETIQUETA_FILA: Record<string, Clave> = { Pendiente: 'admin.rowNew', 'Cambios pendientes': 'admin.rowEdit' }
 
 /**
  * Una sola vez: registra la huella visual de las fotos de las publicaciones que ya existían,
@@ -892,19 +941,20 @@ function Vehiculos({ datos, listo, onVisto }: { datos: Datos; listo: (m: string)
   const { openModal, toast } = useUi()
   const { t } = useI18n()
   const [q, setQ] = useState('')
-  // Desde "Requiere atención" llega con ?estado=Deshabilitado o ?estado=Pausado.
+  // Desde "Requiere atención" llega con ?estado=Bloqueadas o ?estado=Inactivas.
   const [params] = useSearchParams()
-  const [tab, setTab] = useState<(typeof FILTROS_VEHICULO)[number]>(() => FILTROS_VEHICULO.find((f) => f === params.get('estado')) ?? 'Todos')
-  // Al ver ese filtro, sus publicaciones dejan de salir en "Requiere atención".
+  const [tab, setTab] = useState<FiltroVehiculo>(() => FILTROS_VEHICULO.find(([f]) => f === params.get('estado'))?.[0] ?? 'Por revisar')
+  // Al ver ese filtro, sus deshabilitadas o pausadas dejan de salir en "Requiere atención".
   useEffect(() => {
-    const estado = tab === 'Deshabilitado' ? 'deshabilitada' : tab === 'Pausado' ? 'pausada' : null
+    const estado = tab === 'Bloqueadas' ? 'deshabilitada' : tab === 'Inactivas' ? 'pausada' : null
     if (estado) marcarVistas(estado).then(onVisto).catch((e) => toast(mensajeUsuario(e)))
   }, [tab, onVisto, toast])
   const conEstado = useMemo(() => datos.autos.map((a) => ({ ...a, estado: estadoAdmin(a.row, a.car) })), [datos.autos])
+  const enFiltro = (f: FiltroVehiculo, estado: string) => FILTROS_VEHICULO.find(([v]) => v === f)?.[2]?.includes(estado) ?? true
   const lista = conEstado
-    .filter((a) => tab === 'Todos' || a.estado === tab)
+    .filter((a) => enFiltro(tab, a.estado))
     .filter((a) => !q.trim() || `${a.car.brand} ${a.car.model} ${a.car.year} ${a.car.ownerName}`.toLowerCase().includes(q.trim().toLowerCase()))
-  const cuenta = (s: string) => conEstado.filter((a) => a.estado === s).length
+  const cuenta = (f: FiltroVehiculo) => conEstado.filter((a) => enFiltro(f, a.estado)).length
   return (
     <>
       <AdminHead title={t('admin.sec.vehicles')} desc={t('admin.vehiclesDesc')} right={<SearchBox value={q} onChange={setQ} placeholder={t('admin.vehiclesSearch')} />} />
@@ -912,7 +962,7 @@ function Vehiculos({ datos, listo, onVisto }: { datos: Datos; listo: (m: string)
       <Tabs
         value={tab}
         onChange={setTab}
-        options={FILTROS_VEHICULO.map((f) => [f, f === 'Todos' ? t('admin.withCount', { label: t('admin.all'), n: conEstado.length }) : t('admin.withCount', { label: etiquetaEstado(f), n: cuenta(f) })])}
+        options={FILTROS_VEHICULO.map(([f, clave]) => [f, t('admin.withCount', { label: t(clave), n: cuenta(f) })])}
       />
       <div className="card tablewrap">
         <table className="t">
@@ -928,7 +978,7 @@ function Vehiculos({ datos, listo, onVisto }: { datos: Datos; listo: (m: string)
           </thead>
           <tbody>
             {lista.map(({ car, row, estado }) => {
-              const revisar = estado === 'Pendiente' || estado === 'Cambios pendientes'
+              const revisar = estado in ETIQUETA_FILA
               return (
                 <tr key={car.id}>
                   <td>
@@ -948,7 +998,7 @@ function Vehiculos({ datos, listo, onVisto }: { datos: Datos; listo: (m: string)
                   <td data-label={t('admin.year')}>{car.year || '—'}</td>
                   <td className="num" data-label={t('admin.price')}>{precio(car.priceValue)}</td>
                   <td data-label={t('admin.status')}>
-                    <Badge s={estado} />
+                    {revisar ? <span className={`badge ${BADGE[estado]}`}>{t(ETIQUETA_FILA[estado])}</span> : <Badge s={estado} />}
                   </td>
                   <td>
                     <button className={`btn btn-sm ${revisar ? 'btn-primary' : 'btn-ghost'}`} onClick={() => openModal(<VehicleReview car={car} row={row} listo={listo} />)}>
@@ -1076,8 +1126,9 @@ function Reportes({ datos, listo }: { datos: Datos; listo: (m: string) => void }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const pendientes = datos.reportes.filter((r) => r.estado_reporte === 'pendiente')
-  const resueltos = datos.reportes.filter((r) => r.estado_reporte !== 'pendiente')
-  const lista = tab === 'pendiente' ? pendientes : tab === 'resueltos' ? resueltos : datos.reportes
+  const atendidos = datos.reportes.filter((r) => r.estado_reporte === 'atendido')
+  const descartados = datos.reportes.filter((r) => r.estado_reporte === 'descartado')
+  const lista = tab === 'pendiente' ? pendientes : tab === 'atendido' ? atendidos : tab === 'descartado' ? descartados : datos.reportes
   return (
     <>
       <AdminHead
@@ -1090,8 +1141,9 @@ function Reportes({ datos, listo }: { datos: Datos; listo: (m: string) => void }
         onChange={setTab}
         options={[
           ['pendiente', t('admin.withCount', { label: t('admin.tabPending'), n: pendientes.length })],
-          ['resueltos', t('admin.withCount', { label: t('admin.tabResolved'), n: resueltos.length })],
-          ['todos', t('admin.all')],
+          ['atendido', t('admin.withCount', { label: t('admin.tabAttended'), n: atendidos.length })],
+          ['descartado', t('admin.withCount', { label: t('admin.tabDismissed'), n: descartados.length })],
+          ['todos', t('admin.withCount', { label: t('admin.all'), n: datos.reportes.length })],
         ]}
       />
       <div className="card tablewrap">
@@ -1168,6 +1220,7 @@ function RejectFeatured({ d, listo }: { d: DestacadoAdmin; listo: (m: string) =>
   const [busy, setBusy] = useState(false)
   return (
     <div className="modal wide">
+      <CargandoBloqueo visible={busy} />
       <ModalHead title={t('admin.featRejectTitle')} sub={t('admin.featRejectSub')} />
       {MOTIVOS_DESTACADO.map(([valor, titulo, desc]) => (
         <button key={valor} className={`opt ${motivo === valor ? 'on' : ''}`} onClick={() => setMotivo(valor)}>
@@ -1212,7 +1265,7 @@ function Aprobada({ titulo }: { titulo: string }) {
   const { closeModal } = useUi()
   const { t } = useI18n()
   return (
-    <div className="modal" style={{ textAlign: 'center', alignItems: 'center' }}>
+    <div className="modal centrada">
       <span className="nic done-icon warn">
         <Icon name="star" size={30} />
       </span>
@@ -1253,9 +1306,10 @@ function Destacados({ datos, listo }: { datos: Datos; listo: (m: string) => void
 
   return (
     <>
+      <CargandoBloqueo visible={busy != null} />
       <AdminHead title={t('admin.featTitle')} desc={t('admin.featDesc')} />
-      {/* Precio, días y cuenta bancaria: solo el administrador (admin_guardar_config_pagos). */}
-      {esAdmin && <ConfigPagos />}
+      {/* Precio, días y cuenta bancaria: los edita solo el administrador (admin_guardar_config_pagos); el moderador solo los ve. */}
+      {esAdmin ? <ConfigPagos /> : <ConfigPagosLectura />}
       <Tabs
         value={tab}
         onChange={setTab}

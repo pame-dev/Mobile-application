@@ -1,5 +1,20 @@
 package com.pame.karsy.feature.dashboard
 
+import androidx.compose.ui.text.style.TextAlign
+import com.pame.karsy.core.components.TextoAviso
+import com.pame.karsy.core.components.TituloAviso
+import com.pame.karsy.core.components.CargandoBloqueo
+import androidx.annotation.StringRes
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import com.pame.karsy.core.components.AvisoKarsy
+import com.pame.karsy.core.theme.KarsyRadius
+import com.pame.karsy.core.theme.KarsyTealText
+import com.pame.karsy.core.theme.KarsyTextSize
+import com.pame.karsy.data.model.SOLD_INSIDE_APP
+import com.pame.karsy.data.model.SOLD_OUTSIDE_APP
+import com.pame.karsy.data.repository.CarRepository
 import kotlin.coroutines.cancellation.CancellationException
 import com.pame.karsy.core.locale.rememberTraduccion
 import com.pame.karsy.core.locale.texto
@@ -12,7 +27,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.outlined.FileDownload
-import android.widget.Toast
 import com.pame.karsy.core.components.KarsyBackButton
 import com.pame.karsy.core.navigation.HideBottomBarWhile
 import com.pame.karsy.core.navigation.LocalBottomBarSpace
@@ -104,6 +118,8 @@ fun DashboardScreen(
     onNewPublication: () -> Unit,
     onEditPublication: (Long) -> Unit,
     onCarClick: (Long) -> Unit,
+    /** Duplicar (solo lotes): publicación nueva con los datos de esta. */
+    onDuplicatePublication: (Long) -> Unit = {},
     vm: DashboardViewModel = viewModel(),
 ) {
     // Se recarga al volver (p. ej. después de publicar).
@@ -111,8 +127,21 @@ fun DashboardScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var exportar by remember { mutableStateOf(false) }
+    /** Acción elegida en el menú ⋮ de una publicación que necesita confirmación. */
+    var accion by remember { mutableStateOf<Pair<Car, AccionPanel>?>(null) }
+    fun elegir(car: Car, a: AccionPanel) = when (a) {
+        AccionPanel.Editar -> onEditPublication(car.id)
+        AccionPanel.Duplicar -> onDuplicatePublication(car.id)
+        // Habilitar no pide confirmación: se hace al momento y se avisa el resultado.
+        AccionPanel.Habilitar -> vm.cambiarEstado({ CarRepository.setPaused(car.id, false) }) { error ->
+            if (error == null) AvisoKarsy.mostrar(texto(R.string.detail_owner_resumed)) else AvisoKarsy.mostrar(error, error = true)
+        }
+        else -> accion = car to a
+    }
     // Mientras se genera el archivo: el botón se deshabilita y se ve un indicador.
     var exportando by remember { mutableStateOf(false) }
+    // Mientras guarda o envía, no deja tocar nada más (evita errores por acciones a medias).
+    CargandoBloqueo(vm.actualizando || exportando)
     if (exportar) {
         val stats = vm.stats
         ExportarDialog(
@@ -134,7 +163,7 @@ fun DashboardScreen(
                         }.onSuccess { ExportarPanel.compartir(context, it) }
                             .onFailure {
                                 if (it is CancellationException) throw it // se salió de Mi panel: sin aviso de error
-                                Toast.makeText(context, texto(R.string.profile_dashboard_export_error), Toast.LENGTH_LONG).show()
+                                AvisoKarsy.mostrar(texto(R.string.profile_dashboard_export_error), error = true)
                             }
                         exportando = false
                     }
@@ -171,16 +200,16 @@ fun DashboardScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     vm.error?.let {
-                        Text(it, fontFamily = DmSans, fontSize = 13.sp, color = KarsyError)
+                        Text(it, fontFamily = DmSans, fontSize = KarsyTextSize.Body, color = KarsyError)
                     }
                     val stats = vm.stats
                     if (stats == null && vm.loading) {
                         // Esqueleto: tarjetas de estadísticas + rendimiento + una publicación.
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SkeletonBlock(110.dp, modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp))
-                            SkeletonBlock(110.dp, modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp))
+                            SkeletonBlock(110.dp, modifier = Modifier.weight(1f), shape = RoundedCornerShape(KarsyRadius.Lg))
+                            SkeletonBlock(110.dp, modifier = Modifier.weight(1f), shape = RoundedCornerShape(KarsyRadius.Lg))
                         }
-                        SkeletonBlock(170.dp, shape = RoundedCornerShape(16.dp))
+                        SkeletonBlock(170.dp, shape = RoundedCornerShape(KarsyRadius.Lg))
                         SkeletonCarCard(imageHeight = 110.dp)
                     }
                     if (stats != null) {
@@ -197,7 +226,8 @@ fun DashboardScreen(
                         onDestacar = vm::askDestacar,
                         onEdit = onEditPublication,
                         onNewPublication = onNewPublication,
-                        onCarClick = onCarClick
+                        onCarClick = onCarClick,
+                        onAccion = ::elegir
                     )
                     if (hidden.isNotEmpty()) HiddenListingsSection(
                         listings = hidden,
@@ -207,6 +237,8 @@ fun DashboardScreen(
                 }
             }
         }
+
+        accion?.let { (car, a) -> AccionPanelDialog(vm, car, a, onClose = { accion = null }) }
 
         AnimatedVisibility(visible = vm.destacarCar != null, enter = fadeIn(), exit = fadeOut()) {
             // Se conserva el último auto mientras se anima la salida.
@@ -244,7 +276,7 @@ private fun DashboardHeader(name: String, avatarUrl: String?, onBack: () -> Unit
         Text(
             stringResource(R.string.profile_dashboard_title),
             fontFamily = Outfit,
-            fontSize = 22.sp,
+            fontSize = KarsyTextSize.HeadlineLarge,
             fontWeight = FontWeight.Bold,
             color = KarsyInk,
             modifier = Modifier
@@ -319,7 +351,7 @@ private fun SmallStatCard(label: String, value: String, valueColor: Color, capti
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(KarsyRadius.Lg))
             .background(KarsySurface)
             .padding(16.dp),
         verticalArrangement = Arrangement.SpaceBetween
@@ -328,7 +360,7 @@ private fun SmallStatCard(label: String, value: String, valueColor: Color, capti
         Text(
             value,
             fontFamily = Outfit,
-            fontSize = 28.sp,
+            fontSize = KarsyTextSize.DisplayLarge,
             lineHeight = 28.sp,
             fontWeight = FontWeight.Bold,
             color = valueColor,
@@ -337,7 +369,7 @@ private fun SmallStatCard(label: String, value: String, valueColor: Color, capti
         Text(
             caption,
             fontFamily = DmSans,
-            fontSize = 11.sp,
+            fontSize = KarsyTextSize.Caption,
             color = KarsyMid,
             modifier = Modifier.padding(top = 4.dp)
         )
@@ -346,7 +378,7 @@ private fun SmallStatCard(label: String, value: String, valueColor: Color, capti
 
 @Composable
 private fun CardLabel(text: String) {
-    Text(text, fontFamily = DmSans, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = KarsyMid)
+    Text(text, fontFamily = DmSans, fontSize = KarsyTextSize.Caption, fontWeight = FontWeight.SemiBold, color = KarsyMid)
 }
 
 /** Elegir formato: Excel (.xlsx) para trabajar los números o PDF para presentarlos. */
@@ -355,18 +387,10 @@ private fun ExportarDialog(onDismiss: () -> Unit, onElegir: (pdf: Boolean) -> Un
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = KarsySurface,
-        title = {
-            Text(
-                stringResource(R.string.profile_dashboard_export_title),
-                fontFamily = Outfit,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = KarsyInk
-            )
-        },
+        title = { TituloAviso(stringResource(R.string.profile_dashboard_export_title), onClose = onDismiss, fontSize = KarsyTextSize.TitleLarge) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.profile_dashboard_export_sub), fontFamily = DmSans, fontSize = 13.sp, color = KarsyMid)
+                Text(stringResource(R.string.profile_dashboard_export_sub), fontFamily = DmSans, fontSize = KarsyTextSize.Body, color = KarsyMid, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 OutlinedButton(onClick = { onElegir(false) }, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.profile_dashboard_export_csv), fontFamily = DmSans, color = KarsyInk)
                 }
@@ -403,14 +427,14 @@ private fun PerformanceCard(stats: SellerStats, listings: List<Car>, loading: Bo
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(KarsyRadius.Lg))
             .background(KarsySurface)
             .padding(16.dp)
     ) {
         Text(
             stringResource(R.string.profile_dashboard_performance_title),
             fontFamily = DmSans,
-            fontSize = 13.sp,
+            fontSize = KarsyTextSize.Body,
             fontWeight = FontWeight.Bold,
             color = KarsyCharcoal,
             modifier = Modifier.padding(bottom = 2.dp)
@@ -418,7 +442,7 @@ private fun PerformanceCard(stats: SellerStats, listings: List<Car>, loading: Bo
         Text(
             stringResource(R.string.profile_dashboard_performance_sub),
             fontFamily = DmSans,
-            fontSize = 11.sp,
+            fontSize = KarsyTextSize.Caption,
             color = KarsyMid,
             modifier = Modifier.padding(bottom = 12.dp)
         )
@@ -437,18 +461,18 @@ private fun PerformanceCard(stats: SellerStats, listings: List<Car>, loading: Bo
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth(1f - i * 0.08f)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(KarsyRadius.Md))
                         .background(KarsyBg)
                         .height(IntrinsicSize.Min)
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Box(Modifier.width(4.dp).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(color))
+                    Box(Modifier.width(4.dp).fillMaxHeight().clip(RoundedCornerShape(KarsyRadius.Xs)).background(color))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(texto, fontFamily = DmSans, fontSize = 12.sp, color = KarsyInk)
-                        if (sub != null) Text(sub, fontFamily = DmSans, fontSize = 10.sp, color = KarsyMid)
+                        Text(texto, fontFamily = DmSans, fontSize = KarsyTextSize.Small, color = KarsyInk)
+                        if (sub != null) Text(sub, fontFamily = DmSans, fontSize = KarsyTextSize.Tiny, color = KarsyMid)
                     }
-                    Text(n.toString(), fontFamily = Outfit, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = KarsyInk)
+                    Text(n.toString(), fontFamily = Outfit, fontSize = KarsyTextSize.TitleLarge, fontWeight = FontWeight.Bold, color = KarsyInk)
                 }
             }
         }
@@ -458,7 +482,7 @@ private fun PerformanceCard(stats: SellerStats, listings: List<Car>, loading: Bo
             Text(
                 stringResource(R.string.profile_dashboard_performance_empty),
                 fontFamily = DmSans,
-                fontSize = 12.sp,
+                fontSize = KarsyTextSize.Small,
                 color = KarsyMid
             )
         } else if (filas.isNotEmpty()) {
@@ -467,7 +491,7 @@ private fun PerformanceCard(stats: SellerStats, listings: List<Car>, loading: Bo
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(KarsyRadius.Md))
                         .clickable { onCarClick(r.id) }
                         .padding(vertical = 8.dp, horizontal = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -475,7 +499,7 @@ private fun PerformanceCard(stats: SellerStats, listings: List<Car>, loading: Bo
                     Text(
                         "${car.brand} ${car.model} ${if (car.year > 0) car.year else ""}".trim(),
                         fontFamily = DmSans,
-                        fontSize = 13.sp,
+                        fontSize = KarsyTextSize.Body,
                         fontWeight = FontWeight.SemiBold,
                         color = KarsyInk,
                         maxLines = 1,
@@ -485,21 +509,21 @@ private fun PerformanceCard(stats: SellerStats, listings: List<Car>, loading: Bo
                         Modifier
                             .fillMaxWidth()
                             .height(8.dp)
-                            .clip(RoundedCornerShape(99.dp))
+                            .clip(CircleShape)
                             .background(KarsyBg)
                     ) {
                         Box(
                             Modifier
                                 .fillMaxWidth((r.vistas.toFloat() / max).coerceAtLeast(0.02f))
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(99.dp))
+                                .clip(CircleShape)
                                 .background(KarsyTeal)
                         )
                     }
                     Text(
                         stringResource(R.string.profile_dashboard_performance_row, r.vistas, r.favoritos, r.contactos),
                         fontFamily = DmSans,
-                        fontSize = 11.sp,
+                        fontSize = KarsyTextSize.Caption,
                         color = KarsyMid
                     )
                 }
@@ -509,12 +533,12 @@ private fun PerformanceCard(stats: SellerStats, listings: List<Car>, loading: Bo
                     if (todas) stringResource(R.string.profile_dashboard_performance_less)
                     else stringResource(R.string.profile_dashboard_performance_all, filas.size),
                     fontFamily = DmSans,
-                    fontSize = 12.sp,
+                    fontSize = KarsyTextSize.Small,
                     fontWeight = FontWeight.SemiBold,
-                    color = KarsyTeal,
+                    color = KarsyTealText,
                     modifier = Modifier
                         .padding(top = 6.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(KarsyRadius.Sm))
                         .clickable { todas = !todas }
                         .padding(horizontal = 4.dp, vertical = 6.dp)
                 )
@@ -532,6 +556,7 @@ private fun MyListingsSection(
     onEdit: (Long) -> Unit,
     onNewPublication: () -> Unit,
     onCarClick: (Long) -> Unit,
+    onAccion: (Car, AccionPanel) -> Unit,
 ) {
     Column {
         Row(
@@ -543,7 +568,7 @@ private fun MyListingsSection(
             Text(
                 stringResource(R.string.profile_dashboard_my_listings),
                 fontFamily = Outfit,
-                fontSize = 15.sp,
+                fontSize = KarsyTextSize.Subtitle,
                 fontWeight = FontWeight.Bold,
                 color = KarsyInk,
                 modifier = Modifier.weight(1f)
@@ -552,11 +577,11 @@ private fun MyListingsSection(
             Text(
                 stringResource(R.string.profile_dashboard_publish),
                 fontFamily = DmSans,
-                fontSize = 13.sp,
+                fontSize = KarsyTextSize.Body,
                 fontWeight = FontWeight.SemiBold,
-                color = KarsyTeal,
+                color = KarsyTealText,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
+                    .clip(CircleShape)
                     .clickable(onClick = onNewPublication)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
@@ -566,12 +591,12 @@ private fun MyListingsSection(
                 Text(
                     stringResource(R.string.profile_dashboard_no_listings),
                     fontFamily = DmSans,
-                    fontSize = 13.sp,
+                    fontSize = KarsyTextSize.Body,
                     color = KarsyMid
                 )
             }
             ListingsGrid(listings) { car, modifier ->
-                ListingCard(car, favoriteCounts[car.id] ?: 0, onDestacar, onEdit, onCarClick, modifier, puedeDestacar = puedeDestacar)
+                ListingCard(car, favoriteCounts[car.id] ?: 0, onDestacar, onEdit, onCarClick, modifier, puedeDestacar = puedeDestacar, onAccion = onAccion)
             }
         }
     }
@@ -588,14 +613,14 @@ private fun HiddenListingsSection(
         Text(
             stringResource(R.string.profile_dashboard_hidden_listings),
             fontFamily = Outfit,
-            fontSize = 15.sp,
+            fontSize = KarsyTextSize.Subtitle,
             fontWeight = FontWeight.Bold,
             color = KarsyInk
         )
         Text(
             stringResource(R.string.profile_dashboard_hidden_desc),
             fontFamily = DmSans,
-            fontSize = 12.sp,
+            fontSize = KarsyTextSize.Small,
             color = KarsyMid,
             modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
         )
@@ -636,10 +661,12 @@ private fun ListingCard(
     onUnhide: (() -> Unit)? = null,
     /** Solo los lotes ven Destacar y Renovar; un particular solo ve el estado de su destacado vigente. */
     puedeDestacar: Boolean = false,
+    /** Menú ⋮ con el resto de las acciones (null en "Publicaciones ocultas"). */
+    onAccion: ((Car, AccionPanel) -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(KarsyRadius.Lg))
             .background(KarsySurface)
             .clickable { onCarClick(car.id) }
     ) {
@@ -660,15 +687,18 @@ private fun ListingCard(
             Text(
                 carStatusLabel(car.status),
                 fontFamily = DmSans,
-                fontSize = 10.sp,
+                fontSize = KarsyTextSize.Tiny,
                 fontWeight = FontWeight.SemiBold,
                 color = KarsyWhite,
                 modifier = Modifier
                     .padding(8.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(KarsyRadius.Xs))
                     .background((if (car.status == EstadoAuto.ACTIVO) KarsyTeal else KarsyNavy).copy(alpha = 0.85f))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             )
+            if (onAccion != null) {
+                AccionesMenu(car, puedeDuplicar = puedeDestacar, onAccion = onAccion, modifier = Modifier.align(Alignment.TopEnd))
+            }
         }
         Column(
             modifier = Modifier
@@ -680,7 +710,7 @@ private fun ListingCard(
                 Text(
                     "${car.title} ${car.year}",
                     fontFamily = DmSans,
-                    fontSize = 12.sp,
+                    fontSize = KarsyTextSize.Small,
                     lineHeight = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = KarsyCharcoal,
@@ -693,9 +723,9 @@ private fun ListingCard(
             Text(
                 car.price,
                 fontFamily = DmSans,
-                fontSize = 13.sp,
+                fontSize = KarsyTextSize.Body,
                 fontWeight = FontWeight.Bold,
-                color = KarsyTeal,
+                color = KarsyTealText,
                 modifier = Modifier.padding(top = 4.dp)
             )
             // Usuarios que la guardaron en favoritos.
@@ -704,7 +734,7 @@ private fun ListingCard(
                 Text(
                     pluralStringResource(R.plurals.profile_dashboard_favorites, favorites, favorites),
                     fontFamily = DmSans,
-                    fontSize = 11.sp,
+                    fontSize = KarsyTextSize.Caption,
                     color = KarsyMid,
                     modifier = Modifier.padding(start = 4.dp)
                 )
@@ -714,9 +744,9 @@ private fun ListingCard(
                 Text(
                     it,
                     fontFamily = DmSans,
-                    fontSize = 11.sp,
+                    fontSize = KarsyTextSize.Caption,
                     fontWeight = FontWeight.SemiBold,
-                    color = KarsyTeal,
+                    color = KarsyTealText,
                     modifier = Modifier.padding(top = 6.dp)
                 )
             }
@@ -725,7 +755,7 @@ private fun ListingCard(
                 Text(
                     stringResource(R.string.detail_disabled_reason, rememberTraduccion(reason)),
                     fontFamily = DmSans,
-                    fontSize = 11.sp,
+                    fontSize = KarsyTextSize.Caption,
                     lineHeight = 14.sp,
                     color = KarsyError,
                     maxLines = 3,
@@ -737,7 +767,7 @@ private fun ListingCard(
             if (onUnhide != null) {
                 OutlinedButton(
                     onClick = onUnhide,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(KarsyRadius.Md),
                     border = BorderStroke(1.dp, KarsyNavy),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = KarsyNavy),
                     contentPadding = PaddingValues(vertical = 8.dp),
@@ -749,7 +779,7 @@ private fun ListingCard(
                     Text(
                         stringResource(R.string.profile_dashboard_unhide),
                         fontFamily = Outfit,
-                        fontSize = 11.sp,
+                        fontSize = KarsyTextSize.Caption,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -757,8 +787,8 @@ private fun ListingCard(
             } else if (car.rejectedReason != null) {
                 Button(
                     onClick = { onEdit(car.id) },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = KarsyTeal, contentColor = KarsyWhite),
+                    shape = RoundedCornerShape(KarsyRadius.Md),
+                    colors = ButtonDefaults.buttonColors(containerColor = KarsyTealText, contentColor = KarsyWhite),
                     contentPadding = PaddingValues(vertical = 8.dp),
                     modifier = Modifier
                         .padding(top = 10.dp)
@@ -768,7 +798,7 @@ private fun ListingCard(
                     Text(
                         stringResource(R.string.profile_dashboard_fix_resubmit),
                         fontFamily = Outfit,
-                        fontSize = 11.sp,
+                        fontSize = KarsyTextSize.Caption,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -780,7 +810,7 @@ private fun ListingCard(
                 Button(
                     onClick = { onDestacar(car) },
                     enabled = activo,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(KarsyRadius.Md),
                     colors = ButtonDefaults.buttonColors(containerColor = if (renovar) KarsyTeal else KarsyNavy, contentColor = KarsyWhite),
                     contentPadding = PaddingValues(vertical = 8.dp),
                     modifier = Modifier
@@ -797,7 +827,7 @@ private fun ListingCard(
                             else -> stringResource(R.string.profile_dashboard_feature)
                         },
                         fontFamily = Outfit,
-                        fontSize = 11.sp,
+                        fontSize = KarsyTextSize.Caption,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -805,3 +835,142 @@ private fun ListingCard(
         }
     }
 }
+
+/** Acciones del menú ⋮ de una publicación en Mi panel (las mismas que el detalle y que la web). */
+internal enum class AccionPanel { Editar, Pausar, Habilitar, Vendido, Disponible, Ocultar, Duplicar }
+
+/** Menú ⋮ sobre la foto: solo las acciones que aplican al estado de la publicación (reglas del detalle). */
+@Composable
+private fun AccionesMenu(car: Car, puedeDuplicar: Boolean, onAccion: (Car, AccionPanel) -> Unit, modifier: Modifier) {
+    var abierto by remember { mutableStateOf(false) }
+    val opciones = buildList {
+        // Una rechazada se corrige con su botón; una vendida ya no se edita.
+        if (car.status != EstadoAuto.VENDIDO && car.rejectedReason == null) add(AccionPanel.Editar)
+        if (car.approved && car.status == EstadoAuto.ACTIVO) add(AccionPanel.Pausar)
+        if (car.approved && car.status == EstadoAuto.PAUSADO) add(AccionPanel.Habilitar)
+        if (car.approved && car.status == EstadoAuto.ACTIVO) add(AccionPanel.Vendido)
+        if (car.status == EstadoAuto.VENDIDO) add(AccionPanel.Disponible)
+        if (PublicacionesOcultas.sePuedeOcultar(car)) add(AccionPanel.Ocultar)
+        if (puedeDuplicar) add(AccionPanel.Duplicar)
+    }
+    if (opciones.isEmpty()) return
+    Box(modifier) {
+        IconButton(onClick = { abierto = true }) {
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(KarsySurface.copy(alpha = 0.92f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.profile_dashboard_more_actions), tint = KarsyInk, modifier = Modifier.size(18.dp))
+            }
+        }
+        DropdownMenu(expanded = abierto, onDismissRequest = { abierto = false }, containerColor = KarsySurface) {
+            opciones.forEach { a ->
+                // Con cambios en revisión no se edita hasta que el equipo responda.
+                val enRevision = a == AccionPanel.Editar && car.inReview
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            stringResource(
+                                when (a) {
+                                    AccionPanel.Editar -> if (enRevision) R.string.detail_owner_in_review else R.string.detail_owner_edit
+                                    AccionPanel.Pausar -> R.string.detail_owner_pause
+                                    AccionPanel.Habilitar -> R.string.detail_owner_resume
+                                    AccionPanel.Vendido -> R.string.detail_owner_mark_sold
+                                    AccionPanel.Disponible -> R.string.detail_owner_mark_available
+                                    AccionPanel.Ocultar -> R.string.detail_owner_hide
+                                    AccionPanel.Duplicar -> R.string.detail_owner_duplicate
+                                }
+                            ),
+                            fontFamily = DmSans,
+                            fontSize = KarsyTextSize.BodyLarge,
+                            color = if (a == AccionPanel.Pausar) KarsyError else KarsyInk
+                        )
+                    },
+                    enabled = !enRevision,
+                    onClick = {
+                        abierto = false
+                        onAccion(car, a)
+                    }
+                )
+            }
+        }
+    }
+}
+
+/** Confirmaciones del menú ⋮ (mismos textos que el detalle); al terminar avisa con AvisoKarsy. */
+@Composable
+private fun AccionPanelDialog(vm: DashboardViewModel, car: Car, accion: AccionPanel, onClose: () -> Unit) {
+    // Vendido tiene un segundo paso: dónde se vendió (publicaciones.medio_venta).
+    var preguntarDonde by remember(car.id) { mutableStateOf(false) }
+    /** Al terminar: aviso de éxito [msg] o del error, y se cierra el diálogo. */
+    fun listo(@StringRes msg: Int): (String?) -> Unit = { error ->
+        if (error == null) AvisoKarsy.mostrar(texto(msg)) else AvisoKarsy.mostrar(error, error = true)
+        onClose()
+    }
+    @Composable
+    fun Confirmar(@StringRes titulo: Int, @StringRes desc: Int, @StringRes boton: Int, peligro: Boolean = false, onConfirm: () -> Unit) {
+        AlertDialog(
+            onDismissRequest = { if (!vm.actualizando) onClose() },
+            containerColor = KarsySurface,
+            title = { TituloAviso(stringResource(titulo), onClose = { if (!vm.actualizando) onClose() }) },
+            text = { TextoAviso(stringResource(desc)) },
+            confirmButton = {
+                TextButton(onClick = onConfirm, enabled = !vm.actualizando) {
+                    Text(stringResource(boton), fontFamily = DmSans, fontWeight = FontWeight.Bold, color = if (peligro) KarsyError else KarsyTealText)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onClose, enabled = !vm.actualizando) {
+                    Text(stringResource(R.string.admin1_cancel), fontFamily = DmSans, color = KarsyInk)
+                }
+            }
+        )
+    }
+    when (accion) {
+        AccionPanel.Pausar -> Confirmar(R.string.detail_owner_pause_title, R.string.detail_owner_pause_desc, R.string.detail_owner_pause, peligro = true) {
+            vm.cambiarEstado({ CarRepository.setPaused(car.id, true) }, listo(R.string.detail_owner_paused))
+        }
+        AccionPanel.Disponible -> Confirmar(R.string.detail_owner_available_title, R.string.detail_owner_available_desc, R.string.detail_owner_mark_available) {
+            vm.cambiarEstado({ CarRepository.setSold(car.id, false) }, listo(R.string.detail_owner_marked_available))
+        }
+        AccionPanel.Ocultar -> Confirmar(R.string.detail_owner_hide_title, R.string.detail_owner_hide_desc, R.string.detail_owner_hide) {
+            PublicacionesOcultas.ocultar(car.id)
+            listo(R.string.detail_owner_hidden)(null)
+        }
+        AccionPanel.Vendido -> if (!preguntarDonde) {
+            Confirmar(R.string.detail_owner_sold_title, R.string.detail_owner_sold_desc, R.string.detail_owner_sold_confirm) { preguntarDonde = true }
+        } else {
+            AlertDialog(
+                onDismissRequest = { if (!vm.actualizando) onClose() },
+                containerColor = KarsySurface,
+                title = { TituloAviso(stringResource(R.string.detail_owner_sold_via_title), onClose = { if (!vm.actualizando) onClose() }) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextoAviso(stringResource(R.string.detail_owner_sold_via_desc))
+                        listOf(SOLD_INSIDE_APP to R.string.detail_owner_sold_via_inside, SOLD_OUTSIDE_APP to R.string.detail_owner_sold_via_outside).forEach { (via, texto) ->
+                            OutlinedButton(
+                                onClick = { vm.cambiarEstado({ CarRepository.setSold(car.id, true, via) }, listo(R.string.detail_owner_marked_sold)) },
+                                enabled = !vm.actualizando,
+                                shape = RoundedCornerShape(KarsyRadius.Md),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(stringResource(texto), fontFamily = DmSans, fontWeight = FontWeight.SemiBold, color = KarsyInk)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = onClose, enabled = !vm.actualizando) {
+                        Text(stringResource(R.string.admin1_cancel), fontFamily = DmSans, color = KarsyInk)
+                    }
+                }
+            )
+        }
+        AccionPanel.Editar, AccionPanel.Duplicar, AccionPanel.Habilitar -> Unit
+    }
+}
+

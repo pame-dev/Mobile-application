@@ -6,16 +6,17 @@ import { MODAL_TITULO, ModalHead, useUi } from '../components/Ui'
 import { ProfileHeader } from '../components/ProfileParts'
 import { VehicleCard } from '../components/VehicleCard'
 import { VolverButton } from '../components/VolverButton'
-import { Traducido } from '../components/Traducido'
+import { Traducido, useTraduccion } from '../components/Traducido'
 import { useI18n } from '../i18n/I18nContext'
 import type { Clave } from '../i18n/es'
 import { enviarCurp, errorConstancia, mensajeUsuario, subirConstancia, uploadAvatar } from '../data/auth'
-import { currentProfile, LLAMADA, myCars, ocultas, removeCover, sePuedeOcultar, updateProfile, uploadCover, WHATSAPP, type OwnCar, type Perfil } from '../data/seller'
+import { currentProfile, LLAMADA, myCars, ocultas, removeCover, sePuedeOcultar, updateProfile, uploadCover, urlDocumentoVerificacion, WHATSAPP, type OwnCar, type Perfil } from '../data/seller'
 import * as R from '../lib/formRules'
 import { iniciales } from '../lib/format'
 import { estadosMunicipios, jpegDe, type EstadoMunicipios } from '../lib/mexico'
 import { useSession } from '../session/SessionContext'
 import { useRecargar } from '../lib/tiempoReal'
+import { CargandoBloqueo } from '../components/CargandoBloqueo'
 
 /** Foto elegida en el diálogo: se sube hasta "Guardar" para que "Descartar" no deje nada guardado. */
 interface FotoNueva {
@@ -145,6 +146,7 @@ function EditProfileModal({ original, onSaved }: { original: Perfil; onSaved: (p
     const guardarP = pregunta === 'guardar'
     return (
       <div className="modal">
+        <CargandoBloqueo visible={guardando} />
         <ModalHead
           title={guardarP ? t('perfil.saveTitle') : t('perfil.discardTitle')}
           sub={
@@ -183,6 +185,7 @@ function EditProfileModal({ original, onSaved }: { original: Perfil; onSaved: (p
 
   return (
     <div className="modal editmodal">
+      <CargandoBloqueo visible={guardando} />
       {/* Encabezado fijo arriba; solo el cuerpo hace scroll. */}
       <div className="editmodal-head">
         <h3 id={MODAL_TITULO}>{t('perfil.editProfile')}</h3>
@@ -317,12 +320,26 @@ function VerificarParticular({ perfil, onSent }: { perfil: Perfil; onSent: () =>
   const { toast } = useUi()
   const [curp, setCurp] = useState('')
   const [enviando, setEnviando] = useState(false)
+  // La CURP que mandó, solo para verla (no se puede cambiar mientras está en revisión o verificada).
+  const curpEnviada = perfil.curpEnviada && <span style={{ fontWeight: 600, letterSpacing: ".02em" }}>{t("perfil.curpSentValue", { curp: perfil.curpEnviada })}</span>
 
-  if (perfil.verificacion === 'pendiente') {
+  if (perfil.verificado) {
+    if (!perfil.curpEnviada) return null
     return (
       <div className="note info" style={{ marginTop: 'var(--s-6)', display: 'flex', gap: 'var(--s-3)', alignItems: 'center' }}>
         <Icon name="doc" size={18} />
-        {t('perfil.curpPending')}
+        {curpEnviada}
+      </div>
+    )
+  }
+  if (perfil.verificacion === 'pendiente') {
+    return (
+      <div className="note info" style={{ marginTop: 'var(--s-6)', display: 'flex', gap: 'var(--s-3)', alignItems: 'flex-start' }}>
+        <Icon name="doc" size={18} />
+        <div className="col gap-1">
+          {t('perfil.curpPending')}
+          {curpEnviada}
+        </div>
       </div>
     )
   }
@@ -342,13 +359,18 @@ function VerificarParticular({ perfil, onSent }: { perfil: Perfil; onSent: () =>
   }
   return (
     <section className="card col gap-3" style={{ marginTop: 'var(--s-6)', padding: 'var(--s-5)' }}>
+      <CargandoBloqueo visible={enviando} />
       <div>
         <h2 className="card-title tight">{t('perfil.curpTitle')}</h2>
         <p className="muted text-sm">
           {t('perfil.curpDesc')}
         </p>
       </div>
-      {rechazado && perfil.motivoVerificacion && <AlertBox message={t('perfil.curpRejected', { motivo: perfil.motivoVerificacion })} />}
+      {/* El motivo lo escribe el admin (en español): en inglés se muestra traducido. */}
+      {rechazado && perfil.motivoVerificacion && (
+        <Traducido texto={perfil.motivoVerificacion}>{(motivo) => <AlertBox message={t('perfil.curpRejected', { motivo })} />}</Traducido>
+      )}
+      {rechazado && curpEnviada && <p className="muted text-sm">{curpEnviada}</p>}
       <div className="field" style={{ maxWidth: 320 }}>
         <input
           className={`input ${error ? 'bad' : ''}`}
@@ -385,6 +407,8 @@ function ConstanciaLote({ perfil, onSent }: { perfil: Perfil; onSent: () => void
   const input = useRef<HTMLInputElement>(null)
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // El motivo del rechazo lo escribe el admin (en español): en inglés se muestra traducido.
+  const motivo = useTraduccion(perfil.motivoVerificacion ?? '')
 
   // Sin fila pero con la insignia (cuentas.verificado), se muestra como verificada.
   const estado = perfil.verificacion === 'sin_documento' && perfil.verificado ? 'verificado' : perfil.verificacion
@@ -399,9 +423,23 @@ function ConstanciaLote({ perfil, onSent }: { perfil: Perfil; onSent: () => void
       : estado === 'verificado'
         ? [t('perfil.csfVerified'), desde && t('perfil.csfSince', { fecha: desde })]
         : estado === 'rechazado'
-          ? [t('perfil.csfRejected'), perfil.motivoVerificacion && t('perfil.csfReason', { motivo: perfil.motivoVerificacion })]
+          ? [t('perfil.csfRejected'), perfil.motivoVerificacion && t('perfil.csfReason', { motivo })]
           : [t('perfil.csfNone'), t('perfil.csfNoneDetail')]
   const puedeSubir = estado === 'sin_documento' || estado === 'rechazado'
+  /** Abre la constancia que mandó, solo para verla (enlace temporal de 10 minutos). */
+  const verDocumento = async () => {
+    if (!perfil.documentoVerificacion) return
+    // Se abre la pestaña antes de esperar el enlace: si no, el navegador la bloquea.
+    const pestana = window.open('', '_blank')
+    try {
+      const url = await urlDocumentoVerificacion(perfil.documentoVerificacion)
+      if (pestana) pestana.location.href = url
+      else window.location.href = url
+    } catch {
+      pestana?.close()
+      toast(t('perfil.documentOpenError'))
+    }
+  }
 
   const elegir = async (f: File | undefined) => {
     if (!f) return
@@ -422,6 +460,7 @@ function ConstanciaLote({ perfil, onSent }: { perfil: Perfil; onSent: () => void
 
   return (
     <section className="card csfrow" style={{ marginTop: 'var(--s-6)' }}>
+      <CargandoBloqueo visible={enviando} />
       <span className="csfrow-icon" style={{ background: colores.fondo, color: colores.icono }}>
         <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
@@ -437,6 +476,12 @@ function ConstanciaLote({ perfil, onSent }: { perfil: Perfil; onSent: () => void
         </span>
         {error && <span className="ferr">{error}</span>}
       </div>
+      {estado !== 'sin_documento' && perfil.documentoVerificacion && (
+        <button className="btn btn-ghost csfrow-btn" onClick={() => void verDocumento()}>
+          <Icon name="doc" size={16} />
+          {t('perfil.viewSentDocument')}
+        </button>
+      )}
       {puedeSubir && (
         <button className="btn csfrow-btn" disabled={enviando} onClick={() => input.current?.click()}>
           {enviando ? t('perfil.verifySending') : estado === 'rechazado' ? t('perfil.csfChange') : t('perfil.csfUpload')}
@@ -555,9 +600,14 @@ export function Profile() {
   const datos = [perfil.municipio && `${perfil.municipio}, ${perfil.estado}`, perfil.email].filter(Boolean).join(' · ')
 
   return (
-    <div className="wrap page-top">
-      <div style={{ marginBottom: 'var(--s-4)' }}>
-        <VolverButton fallback="/" />
+    <div className="wrap">
+      <CargandoBloqueo visible={subiendoPortada} />
+      {/* Mismo encabezado que Configuración: flecha y título fuera de la portada. */}
+      <div className="pagehead">
+        <div className="row">
+          <VolverButton fallback="/" />
+          <h1>{t('nav.myProfile')}</h1>
+        </div>
       </div>
       <ProfileHeader
         name={perfil.displayName}
@@ -600,7 +650,7 @@ export function Profile() {
 
       {/* Solo el propio lote (no el admin) ve y sube su constancia. */}
       {esLote && mode !== 'admin' && <ConstanciaLote perfil={perfil} onSent={cargar} />}
-      {!esLote && mode !== 'admin' && !perfil.verificado && <VerificarParticular perfil={perfil} onSent={cargar} />}
+      {!esLote && mode !== 'admin' && <VerificarParticular perfil={perfil} onSent={cargar} />}
 
       <div className="twocol" style={{ margin: 'var(--s-6) 0 var(--s-10)' }}>
         <div className="col gap-4">
@@ -671,6 +721,12 @@ export function Profile() {
           ) : visibles.length === 0 ? (
             <div className="card empty">
               <p className="muted">{t('perfil.noListings')}</p>
+              {/* "Primer vehículo" solo si de verdad no tiene ninguna (ni ocultas). */}
+              {escondidas.length === 0 && (
+                <button className="btn btn-primary" onClick={() => navigate('/publicar')}>
+                  {t('perfil.publishFirst')}
+                </button>
+              )}
             </div>
           ) : (
             <div className="vgrid">

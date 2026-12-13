@@ -1,4 +1,5 @@
 import type Ocr from '@gutenye/ocr-browser'
+import { esIOS } from './detectorAutos'
 
 /**
  * Pixela las placas que aparezcan en una foto antes de subirla (privacidad del vendedor).
@@ -10,6 +11,13 @@ import type Ocr from '@gutenye/ocr-browser'
 
 /** Mismo tamaño máximo con el que se suben las fotos (jpegDe). */
 const MAX_LADO = 1600
+/**
+ * Lado máximo con el que PaddleOCR busca el texto (la librería no pone límite). Con 1600 px
+ * su memoria de WebAssembly llegaba a ~370 MB y en iPhone Safari cerraba y recargaba la
+ * página; con 960 px son ~150 MB y sigue encontrando placas chicas (~150 px de ancho en la
+ * foto de 1600). Las cajas se pasan después a la foto completa para pixelar.
+ */
+const LADO_OCR = 960
 const PLACA = /^(?=.*[A-Z])(?=(?:.*\d){2})[A-Z0-9]{5,8}$/
 /** Modelos de PaddleOCR (~16 MB) del mismo paquete npm, servidos por jsDelivr. */
 const MODELOS = 'https://cdn.jsdelivr.net/npm/@gutenye/ocr-models@1.4.2/assets/'
@@ -18,8 +26,16 @@ export const parecePlaca = (texto: string) => PLACA.test(texto.toUpperCase().rep
 
 let ocr: Promise<Ocr> | null = null
 
+/**
+ * En iPhone y iPad no se tapan placas: Safari cerraba la página justo al terminar el análisis
+ * (tardaba ~18 s por foto). Ahí el formulario pide no mostrar la placa (publicar.platesAvoid)
+ * y el equipo revisa cada publicación antes de aprobarla.
+ */
+export const TAPA_PLACAS_DISPONIBLE = !esIOS()
+
 /** Descarga el OCR una vez (solo al llegar al paso de fotos, no al abrir la página). */
 export function precargarTapaPlacas(): Promise<Ocr> {
+  if (!TAPA_PLACAS_DISPONIBLE) return Promise.reject(new Error('Tapado de placas no disponible en iOS'))
   ocr ??= (async () => {
     const [{ default: OcrBrowser }, ort] = await Promise.all([import('@gutenye/ocr-browser'), import('onnxruntime-web')])
     // El .wasm de onnxruntime se baja de jsDelivr (misma versión): Vite no lo sirve bien en desarrollo.
@@ -74,17 +90,55 @@ function pixelar(canvas: HTMLCanvasElement, x0: number, y0: number, x1: number, 
   ctx.imageSmoothingEnabled = true
 }
 
+/** Las fotos se reducen de una en una (ver reducirFoto). */
+let colaReducir: Promise<unknown> = Promise.resolve()
+
+/**
+ * Copia de la foto elegida, derecha y de máximo MAX_LADO por lado (el tamaño con el que se
+ * sube). Todo lo demás (vista previa, huellas, placas, "¿parece auto?") usa esta copia: en
+ * iPhone, abrir varias veces la original (12–48 MP, ~200 MB cada una) llenaba la memoria y
+ * Safari recargaba la página (el formulario regresaba al primer paso). Se hacen de una en
+ * una para no abrir dos originales a la vez. Si no se puede, se usa la original.
+ */
+export function reducirFoto(file: File): Promise<File> {
+  const trabajo = colaReducir.then(async () => {
+    try {
+      const canvas = await aCanvas(file)
+      // Fondo blanco detrás de un PNG o WebP transparente (en JPEG quedaría negro), como jpegDe.
+      const ctx = canvas.getContext('2d')!
+      ctx.globalCompositeOperation = 'destination-over'
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/jpeg', 0.9))
+      canvas.width = canvas.height = 0 // libera la memoria del canvas (Safari tiene un tope)
+      return blob ? new File([blob], 'foto.jpg', { type: 'image/jpeg' }) : file
+    } catch {
+      return file
+    }
+  })
+  colaReducir = trabajo
+  return trabajo
+}
+
 /**
  * JPEG de la foto con las placas pixeladas, o null si no encontró ninguna (o no se pudo
  * analizar: no se bloquea al usuario). Acepta un archivo elegido o la URL de una foto ya
  * publicada (al editar).
  */
 export async function taparPlacas(origen: Blob | string): Promise<Blob | null> {
+  if (!TAPA_PLACAS_DISPONIBLE) return null
   try {
     const [modelo, canvas] = await Promise.all([precargarTapaPlacas(), aCanvas(origen)])
-    const datos = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
+    const escala = Math.min(1, LADO_OCR / Math.max(canvas.width, canvas.height))
+    const chico = document.createElement('canvas')
+    chico.width = Math.round(canvas.width * escala)
+    chico.height = Math.round(canvas.height * escala)
+    chico.getContext('2d')!.drawImage(canvas, 0, 0, chico.width, chico.height)
+    const datos = chico.getContext('2d')!.getImageData(0, 0, chico.width, chico.height)
+    chico.width = chico.height = 0
     const res = await modelo.detect({ data: datos.data, width: datos.width, height: datos.height })
-    // Las cajas vienen en el tamaño con el que el modelo analizó la foto.
+    // Las cajas vienen en el tamaño con el que el modelo analizó la foto (la copia chica);
+    // al dividir entre ese tamaño quedan en la foto completa.
     const sx = canvas.width / res.resizedImageWidth
     const sy = canvas.height / res.resizedImageHeight
     const placas = res.texts.filter((t) => parecePlaca(t.text))

@@ -1,13 +1,39 @@
 package com.pame.karsy.feature.cardetail
 
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import com.pame.karsy.core.components.TextoAviso
+import com.pame.karsy.core.components.TituloAviso
+import com.pame.karsy.core.components.CargandoBloqueo
 import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.pame.karsy.core.components.KarsyBackButton
 import com.pame.karsy.core.components.KarsyPullToRefresh
 import com.pame.karsy.core.components.VerifiedShield
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.rounded.Translate
 import com.pame.karsy.core.locale.rememberTraduccion
+import com.pame.karsy.core.theme.KarsyAmberSoft
+import com.pame.karsy.core.theme.KarsyGreenDark
+import com.pame.karsy.core.theme.KarsyGreenSoft
+import com.pame.karsy.core.theme.KarsyRadius
+import com.pame.karsy.core.theme.KarsyRedSoft
+import com.pame.karsy.core.theme.KarsyTealText
+import com.pame.karsy.core.theme.KarsyTextSize
 import com.pame.karsy.data.model.EstadoAuto
 import com.pame.karsy.data.repository.CarRepository
 import com.pame.karsy.data.repository.UserRepository
@@ -107,7 +133,6 @@ import com.pame.karsy.core.theme.KarsyCharcoal
 import com.pame.karsy.core.theme.KarsyError
 import com.pame.karsy.core.theme.KarsyMid
 import com.pame.karsy.core.theme.KarsyNavy
-import com.pame.karsy.core.theme.KarsyTeal
 import com.pame.karsy.core.theme.KarsyWhite
 import com.pame.karsy.core.theme.Outfit
 import com.pame.karsy.data.model.Car
@@ -116,6 +141,7 @@ import com.pame.karsy.data.model.SOLD_OUTSIDE_APP
 import com.pame.karsy.feature.dashboard.DestacarDialog
 import com.pame.karsy.feature.dashboard.SolicitudEnviadaDialog
 import com.pame.karsy.data.model.CarDetail
+import com.pame.karsy.feature.home.VehicleCard
 import com.pame.karsy.feature.profile.ProfileAvatar
 import com.pame.karsy.feature.profile.soldViaLabel
 import kotlinx.coroutines.launch
@@ -135,10 +161,14 @@ fun CarDetailScreen(
     onEditPublication: (Long) -> Unit = {},
     /** Duplicar: publicación nueva con los datos de esta (sin fotos ni documento). */
     onDuplicatePublication: (Long) -> Unit = {},
+    /** El vendedor es un lote: se abre su perfil completo (dirección, horario, inventario), como la web. */
+    onOpenLot: (String) -> Unit = {},
     /** El admin revisa la publicación: muestra los cambios en revisión en vez de lo aprobado. */
     cambiosPendientes: Boolean = false,
     vm: CarDetailViewModel = viewModel(),
 ) {
+    // Mientras guarda o envía, no deja tocar nada más (evita errores por acciones a medias).
+    CargandoBloqueo(vm.updatingStatus)
     // Al volver de corregirla se recarga para mostrar que ya está en revisión.
     var returningFromEdit by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(carId) {
@@ -163,8 +193,8 @@ fun CarDetailScreen(
                     SkeletonBlock(28.dp, width = 150.dp)
                     repeat(3) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SkeletonBlock(52.dp, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
-                            SkeletonBlock(52.dp, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
+                            SkeletonBlock(52.dp, modifier = Modifier.weight(1f), shape = RoundedCornerShape(KarsyRadius.Md))
+                            SkeletonBlock(52.dp, modifier = Modifier.weight(1f), shape = RoundedCornerShape(KarsyRadius.Md))
                         }
                     }
                 }
@@ -177,6 +207,14 @@ fun CarDetailScreen(
     val isVisitor = userMode == UserMode.VISITANTE
     val isOwner = detail.sellerId == SessionManager.userId
     val context = LocalContext.current
+    // Para quien no es el dueño: el estado si ya no está a la venta (null = disponible).
+    val noDisponible = detail.car.status.takeIf {
+        !isOwner && it in setOf(EstadoAuto.VENDIDO, EstadoAuto.PAUSADO, EstadoAuto.DESHABILITADO)
+    }
+    // "Ver autos parecidos" baja hasta "Vehículos similares".
+    val detalleScroll = rememberScrollState()
+    val similaresRequester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
 
     var activeImg by rememberSaveable { mutableIntStateOf(0) }
     var showContact by rememberSaveable { mutableStateOf(false) }
@@ -252,6 +290,11 @@ fun CarDetailScreen(
     }
 
     fun openSeller() {
+        val d = vm.detail
+        if (d != null && d.sellerType == "lote") {
+            onOpenLot(d.sellerId)
+            return
+        }
         vm.loadSellerCars()
         showSellerProfile = true
     }
@@ -284,12 +327,15 @@ fun CarDetailScreen(
             Column(
                 Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(detalleScroll)
                     .padding(bottom = 20.dp)
             ) {
                 topNotice?.invoke()
-                // Vendida: quien la tenga en favoritos (o la abra) ve que ya no está disponible.
-                if (detail.car.status == EstadoAuto.VENDIDO) {
+                // Vendida, pausada o deshabilitada: quien no es el dueño (p. ej. desde favoritos)
+                // ve que ya no está disponible. El dueño ve su aviso de vendida (abajo los demás).
+                if (noDisponible != null) {
+                    NoDisponibleNotice(vendido = noDisponible == EstadoAuto.VENDIDO)
+                } else if (detail.car.status == EstadoAuto.VENDIDO) {
                     SoldNotice(isOwner = isOwner, via = detail.car.soldVia)
                 }
                 // Solo el dueño: si el público ya la ve. Nueva en revisión = nadie más la ve;
@@ -319,8 +365,16 @@ fun CarDetailScreen(
                     activeImg = activeImg,
                     onSelect = { activeImg = it },
                     onOpenFullscreen = { showViewer = true },
+                    noDisponible = noDisponible,
                 )
-                DetailBody(detail = detail, onOpenSeller = ::openSeller)
+                DetailBody(
+                    detail = detail,
+                    onOpenSeller = ::openSeller,
+                    similares = vm.similares,
+                    onCarClick = onCarClick,
+                    noDisponible = noDisponible != null,
+                    similaresRequester = similaresRequester,
+                )
             }
             }
 
@@ -357,11 +411,14 @@ fun CarDetailScreen(
                         .navigationBarsPadding()
                         .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp)
                 ) {
-                    // Ya vendido: no tiene caso contactar al vendedor.
-                    if (detail.car.status == EstadoAuto.VENDIDO) PrimaryButton(
-                        text = stringResource(R.string.detail_sold_unavailable),
-                        onClick = {},
-                        enabled = false
+                    // Vendido, pausado o deshabilitado: no tiene caso contactar; se ofrecen parecidos
+                    // (baja a "Vehículos similares"; si no hay, regresa).
+                    if (noDisponible != null) PrimaryButton(
+                        text = stringResource(R.string.detail_see_similar),
+                        onClick = {
+                            if (vm.similares.isNotEmpty()) scope.launch { similaresRequester.bringIntoView() }
+                            else onBack()
+                        }
                     )
                     else PrimaryButton(text = stringResource(R.string.detail_contact_seller), onClick = ::handleContact)
                 }
@@ -385,8 +442,8 @@ fun CarDetailScreen(
             AlertDialog(
                 onDismissRequest = { if (!vm.updatingStatus) confirmPause = false },
                 containerColor = KarsySurface,
-                title = { Text(stringResource(R.string.detail_owner_pause_title), fontFamily = Outfit, fontWeight = FontWeight.Bold, color = KarsyInk) },
-                text = { Text(stringResource(R.string.detail_owner_pause_desc), fontFamily = DmSans, fontSize = 14.sp, color = KarsyCharcoal) },
+                title = { TituloAviso(stringResource(R.string.detail_owner_pause_title), onClose = { if (!vm.updatingStatus) confirmPause = false }) },
+                text = { TextoAviso(stringResource(R.string.detail_owner_pause_desc)) },
                 confirmButton = {
                     TextButton(onClick = { setPaused(true) }, enabled = !vm.updatingStatus) {
                         Text(stringResource(R.string.detail_owner_pause), fontFamily = DmSans, fontWeight = FontWeight.Bold, color = KarsyError)
@@ -404,14 +461,14 @@ fun CarDetailScreen(
             AlertDialog(
                 onDismissRequest = { confirmSold = false },
                 containerColor = KarsySurface,
-                title = { Text(stringResource(R.string.detail_owner_sold_title), fontFamily = Outfit, fontWeight = FontWeight.Bold, color = KarsyInk) },
-                text = { Text(stringResource(R.string.detail_owner_sold_desc), fontFamily = DmSans, fontSize = 14.sp, color = KarsyCharcoal) },
+                title = { TituloAviso(stringResource(R.string.detail_owner_sold_title), onClose = { confirmSold = false }) },
+                text = { TextoAviso(stringResource(R.string.detail_owner_sold_desc)) },
                 confirmButton = {
                     TextButton(onClick = {
                         confirmSold = false
                         askSoldVia = true
                     }) {
-                        Text(stringResource(R.string.detail_owner_sold_confirm), fontFamily = DmSans, fontWeight = FontWeight.Bold, color = KarsyTeal)
+                        Text(stringResource(R.string.detail_owner_sold_confirm), fontFamily = DmSans, fontWeight = FontWeight.Bold, color = KarsyTealText)
                     }
                 },
                 dismissButton = {
@@ -427,22 +484,16 @@ fun CarDetailScreen(
             AlertDialog(
                 onDismissRequest = { if (!vm.updatingStatus) askSoldVia = false },
                 containerColor = KarsySurface,
-                title = { Text(stringResource(R.string.detail_owner_sold_via_title), fontFamily = Outfit, fontWeight = FontWeight.Bold, color = KarsyInk) },
+                title = { TituloAviso(stringResource(R.string.detail_owner_sold_via_title), onClose = { if (!vm.updatingStatus) askSoldVia = false }) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            stringResource(R.string.detail_owner_sold_via_desc),
-                            fontFamily = DmSans,
-                            fontSize = 14.sp,
-                            color = KarsyCharcoal,
-                            modifier = Modifier.padding(bottom = 6.dp)
-                        )
+                        TextoAviso(stringResource(R.string.detail_owner_sold_via_desc), Modifier.padding(bottom = 6.dp))
                         OwnerButton(
                             text = stringResource(R.string.detail_owner_sold_via_inside),
                             onClick = { setSold(true, SOLD_INSIDE_APP) },
                             enabled = !vm.updatingStatus,
                             filled = true,
-                            color = KarsyTeal,
+                            color = KarsyTealText,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OwnerButton(
@@ -467,11 +518,11 @@ fun CarDetailScreen(
             AlertDialog(
                 onDismissRequest = { if (!vm.updatingStatus) confirmAvailable = false },
                 containerColor = KarsySurface,
-                title = { Text(stringResource(R.string.detail_owner_available_title), fontFamily = Outfit, fontWeight = FontWeight.Bold, color = KarsyInk) },
-                text = { Text(stringResource(R.string.detail_owner_available_desc), fontFamily = DmSans, fontSize = 14.sp, color = KarsyCharcoal) },
+                title = { TituloAviso(stringResource(R.string.detail_owner_available_title), onClose = { if (!vm.updatingStatus) confirmAvailable = false }) },
+                text = { TextoAviso(stringResource(R.string.detail_owner_available_desc)) },
                 confirmButton = {
                     TextButton(onClick = { setSold(false) }, enabled = !vm.updatingStatus) {
-                        Text(stringResource(R.string.detail_owner_mark_available), fontFamily = DmSans, fontWeight = FontWeight.Bold, color = KarsyTeal)
+                        Text(stringResource(R.string.detail_owner_mark_available), fontFamily = DmSans, fontWeight = FontWeight.Bold, color = KarsyTealText)
                     }
                 },
                 dismissButton = {
@@ -486,8 +537,8 @@ fun CarDetailScreen(
             AlertDialog(
                 onDismissRequest = { confirmHide = false },
                 containerColor = KarsySurface,
-                title = { Text(stringResource(R.string.detail_owner_hide_title), fontFamily = Outfit, fontWeight = FontWeight.Bold, color = KarsyInk) },
-                text = { Text(stringResource(R.string.detail_owner_hide_desc), fontFamily = DmSans, fontSize = 14.sp, color = KarsyCharcoal) },
+                title = { TituloAviso(stringResource(R.string.detail_owner_hide_title), onClose = { confirmHide = false }) },
+                text = { TextoAviso(stringResource(R.string.detail_owner_hide_desc)) },
                 confirmButton = {
                     TextButton(onClick = {
                         confirmHide = false
@@ -563,7 +614,10 @@ fun CarDetailScreen(
             detail = detail,
             contact = vm.contact,
             loading = vm.contactLoading,
+            error = vm.contactError,
+            onRetry = { vm.loadContact() },
             onDismiss = { showContact = false },
+            onContactar = vm::registrarContacto,
             onOpenProfile = {
                 showContact = false
                 openSeller()
@@ -623,7 +677,7 @@ private fun OwnerActionsBar(
                 onClick = onMarkAvailable,
                 enabled = !updating,
                 filled = true,
-                color = KarsyTeal,
+                color = KarsyTealText,
                 modifier = Modifier.fillMaxWidth()
             )
             if (canToggle || showFeature || canEdit) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -634,7 +688,7 @@ private fun OwnerActionsBar(
                         onClick = if (paused) onResume else onPause,
                         enabled = !updating,
                         filled = paused,
-                        color = if (paused) KarsyTeal else KarsyError,
+                        color = if (paused) KarsyTealText else KarsyError,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -653,7 +707,7 @@ private fun OwnerActionsBar(
                     // Una solicitud a la vez; un destacado vigente solo se renueva si está por terminar.
                     enabled = puedeDestacar && !car.featuredPending && (!car.featured || renovar),
                     filled = renovar,
-                    color = if (renovar) KarsyTeal else FeatureGold,
+                    color = if (renovar) KarsyTealText else FeatureGold,
                     modifier = Modifier.weight(1f)
                 )
                 if (canEdit) OwnerButton(
@@ -693,7 +747,7 @@ private fun OwnerActionsBar(
 }
 
 private val FeatureGold = Color(0xFFB7791F)
-private val SoldGreen = Color(0xFF027A48)
+private val SoldGreen = KarsyGreenDark
 
 /** Botón compacto de la barra del dueño: relleno o con borde del color dado. */
 @Composable
@@ -705,12 +759,12 @@ private fun OwnerButton(
     filled: Boolean = false,
     color: Color = KarsyNavy,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Md)
     val content = @Composable {
         Text(
             text,
             fontFamily = Outfit,
-            fontSize = 13.sp,
+            fontSize = KarsyTextSize.Body,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -746,16 +800,78 @@ private fun OwnerButton(
     ) { content() }
 }
 
-/** Aviso de publicación vendida: para el comprador ya no está disponible; el dueño ve dónde la vendió. */
+/** Foto en escala de grises (auto vendido o que ya no está a la venta). */
+internal val FotoEnGris = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+
+/** Etiqueta "Vendido" / "No disponible" sobre la foto (detalle y favoritos). */
 @Composable
-private fun SoldNotice(isOwner: Boolean, via: String?) {
-    val shape = RoundedCornerShape(14.dp)
+internal fun EtiquetaNoDisponible(vendido: Boolean, modifier: Modifier = Modifier) {
+    Text(
+        stringResource(if (vendido) R.string.profile_status_sold else R.string.detail_unavailable_badge),
+        color = KarsyWhite,
+        fontFamily = DmSans,
+        fontSize = KarsyTextSize.Small,
+        fontWeight = FontWeight.Bold,
+        modifier = modifier
+            .clip(RoundedCornerShape(KarsyRadius.Xl))
+            .background(Color.Black.copy(alpha = 0.65f))
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+    )
+}
+
+/**
+ * Aviso gris para quien no es el dueño: el auto ya se vendió o ya no está a la venta (pausado o
+ * deshabilitado; no se dice cuál ni por qué). Sigue el tema (claro y oscuro).
+ */
+@Composable
+private fun NoDisponibleNotice(vendido: Boolean) {
+    val shape = RoundedCornerShape(KarsyRadius.Lg)
     Column(
         Modifier
             .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
             .fillMaxWidth()
             .clip(shape)
-            .background(karsyTint(SoldGreen, Color(0xFFECFDF3)))
+            .background(KarsySurface)
+            .border(1.dp, KarsyBorder, shape)
+            .padding(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                if (vendido) Icons.Rounded.Sell else Icons.Rounded.Info,
+                contentDescription = null,
+                tint = KarsyMid,
+                modifier = Modifier.size(17.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                stringResource(if (vendido) R.string.detail_sold_title else R.string.detail_unavailable_title),
+                fontFamily = Outfit,
+                fontSize = KarsyTextSize.BodyLarge,
+                fontWeight = FontWeight.Bold,
+                color = KarsyCharcoal
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            stringResource(if (vendido) R.string.detail_sold_desc else R.string.detail_unavailable_desc),
+            fontFamily = DmSans,
+            fontSize = KarsyTextSize.Body,
+            lineHeight = 18.sp,
+            color = KarsyMid
+        )
+    }
+}
+
+/** Aviso de publicación vendida: para el comprador ya no está disponible; el dueño ve dónde la vendió. */
+@Composable
+private fun SoldNotice(isOwner: Boolean, via: String?) {
+    val shape = RoundedCornerShape(KarsyRadius.Lg)
+    Column(
+        Modifier
+            .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(karsyTint(SoldGreen, KarsyGreenSoft))
             .border(1.dp, SoldGreen.copy(alpha = 0.25f), shape)
             .padding(14.dp)
     ) {
@@ -765,7 +881,7 @@ private fun SoldNotice(isOwner: Boolean, via: String?) {
             Text(
                 stringResource(if (isOwner) R.string.detail_sold_owner_title else R.string.detail_sold_title),
                 fontFamily = Outfit,
-                fontSize = 14.sp,
+                fontSize = KarsyTextSize.BodyLarge,
                 fontWeight = FontWeight.Bold,
                 color = SoldGreen
             )
@@ -774,7 +890,7 @@ private fun SoldNotice(isOwner: Boolean, via: String?) {
         Text(
             stringResource(if (isOwner) R.string.detail_sold_owner_desc else R.string.detail_sold_desc),
             fontFamily = DmSans,
-            fontSize = 13.sp,
+            fontSize = KarsyTextSize.Body,
             lineHeight = 18.sp,
             color = KarsyCharcoal
         )
@@ -783,7 +899,7 @@ private fun SoldNotice(isOwner: Boolean, via: String?) {
             Text(
                 it,
                 fontFamily = DmSans,
-                fontSize = 12.sp,
+                fontSize = KarsyTextSize.Small,
                 fontWeight = FontWeight.SemiBold,
                 color = SoldGreen,
                 modifier = Modifier.padding(top = 6.dp)
@@ -797,22 +913,22 @@ private fun SoldNotice(isOwner: Boolean, via: String?) {
 private fun ReviewNotice(@StringRes title: Int, @StringRes desc: Int) {
     // En oscuro, un ámbar claro para que el título y el candado se lean sobre el fondo oscuro.
     val amber = if (Tema.oscuro) Color(0xFFFEC84B) else Color(0xFFB54708)
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Lg)
     Row(
         Modifier
             .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
             .fillMaxWidth()
             .clip(shape)
-            .background(karsyTint(amber, Color(0xFFFFFAEB)))
+            .background(karsyTint(amber, KarsyAmberSoft))
             .border(1.dp, amber.copy(alpha = 0.3f), shape)
             .padding(14.dp)
     ) {
         Icon(Icons.Rounded.Lock, contentDescription = null, tint = amber, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(10.dp))
         Column {
-            Text(stringResource(title), fontFamily = Outfit, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = amber)
+            Text(stringResource(title), fontFamily = Outfit, fontSize = KarsyTextSize.BodyLarge, fontWeight = FontWeight.Bold, color = amber)
             Spacer(Modifier.height(4.dp))
-            Text(stringResource(desc), fontFamily = DmSans, fontSize = 13.sp, lineHeight = 18.sp, color = KarsyCharcoal)
+            Text(stringResource(desc), fontFamily = DmSans, fontSize = KarsyTextSize.Body, lineHeight = 18.sp, color = KarsyCharcoal)
         }
     }
 }
@@ -829,9 +945,9 @@ private fun DisabledNotice(
         Modifier
             .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(karsyTint(danger, Color(0xFFFEF3F2)))
-            .border(1.dp, danger.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(KarsyRadius.Lg))
+            .background(karsyTint(danger, KarsyRedSoft))
+            .border(1.dp, danger.copy(alpha = 0.25f), RoundedCornerShape(KarsyRadius.Lg))
             .padding(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -840,7 +956,7 @@ private fun DisabledNotice(
             Text(
                 title,
                 fontFamily = Outfit,
-                fontSize = 14.sp,
+                fontSize = KarsyTextSize.BodyLarge,
                 fontWeight = FontWeight.Bold,
                 color = danger
             )
@@ -850,21 +966,21 @@ private fun DisabledNotice(
             if (reason != null) stringResource(R.string.detail_disabled_reason, rememberTraduccion(reason))
             else stringResource(R.string.detail_disabled_no_reason),
             fontFamily = DmSans,
-            fontSize = 13.sp,
+            fontSize = KarsyTextSize.Body,
             lineHeight = 18.sp,
             color = KarsyCharcoal
         )
         if (actionLabel != null) {
             Button(
                 onClick = onAction,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = KarsyTeal, contentColor = KarsyWhite),
+                shape = RoundedCornerShape(KarsyRadius.Md),
+                colors = ButtonDefaults.buttonColors(containerColor = KarsyTealText, contentColor = KarsyWhite),
                 modifier = Modifier
                     .padding(top = 12.dp)
                     .fillMaxWidth()
                     .height(42.dp)
             ) {
-                Text(actionLabel, fontFamily = Outfit, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(actionLabel, fontFamily = Outfit, fontSize = KarsyTextSize.BodyLarge, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -879,26 +995,31 @@ private fun DetailHeader(
     onReport: () -> Unit,
     onShare: () -> Unit,
 ) {
-    Box(
+    // Fila: flecha, título en el espacio que queda y botones. Con las zonas táctiles de 48dp los
+    // botones ya no caben alrededor de un título centrado sobre todo el ancho (lo tapaban).
+    Row(
         Modifier
             .fillMaxWidth()
             .background(KarsyBg)
             .statusBarsPadding()
-            .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        KarsyBackButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart), contentDescription = stringResource(R.string.detail_back))
+        KarsyBackButton(onClick = onBack, contentDescription = stringResource(R.string.detail_back))
         Text(
             stringResource(R.string.detail_title),
             fontFamily = Outfit,
             fontWeight = FontWeight.Bold,
-            fontSize = 17.sp,
+            fontSize = KarsyTextSize.TitleLarge,
             color = KarsyInk,
-            modifier = Modifier.align(Alignment.Center)
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 8.dp)
         )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.align(Alignment.CenterEnd)
-        ) {
+        // Sin separación extra: la zona táctil de 48dp de cada botón ya deja aire entre ellos.
+        Row {
             // Compartir: para todos, también el dueño (es quien más comparte su publicación).
             HeaderSquareButton(onClick = onShare) {
                 Icon(
@@ -909,7 +1030,11 @@ private fun DetailHeader(
                 )
             }
             if (showActions) {
-                HeaderSquareButton(onClick = onFav) {
+                val haptic = LocalHapticFeedback.current
+                HeaderSquareButton(onClick = {
+                    haptic.performHapticFeedback(if (fav) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
+                    onFav()
+                }) {
                     HeartIcon(filled = fav, size = 16.dp)
                 }
                 HeaderSquareButton(onClick = onReport) {
@@ -927,9 +1052,10 @@ private fun DetailHeader(
 
 @Composable
 private fun HeaderSquareButton(onClick: () -> Unit, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Md)
     Box(
         Modifier
+            .minimumInteractiveComponentSize()
             .size(36.dp)
             .clip(shape)
             .background(KarsySurface)
@@ -940,7 +1066,14 @@ private fun HeaderSquareButton(onClick: () -> Unit, content: @Composable () -> U
 }
 
 @Composable
-private fun Gallery(detail: CarDetail, activeImg: Int, onSelect: (Int) -> Unit, onOpenFullscreen: () -> Unit) {
+private fun Gallery(
+    detail: CarDetail,
+    activeImg: Int,
+    onSelect: (Int) -> Unit,
+    onOpenFullscreen: () -> Unit,
+    /** Estado si ya no está a la venta (para quien no es el dueño): foto en gris y etiqueta. */
+    noDisponible: String? = null,
+) {
     val gallery = detail.gallery
     val car = detail.car
     val scope = rememberCoroutineScope()
@@ -961,9 +1094,18 @@ private fun Gallery(detail: CarDetail, activeImg: Int, onSelect: (Int) -> Unit, 
                 model = gallery[page],
                 contentDescription = car.title,
                 contentScale = ContentScale.Crop,
+                colorFilter = if (noDisponible != null) FotoEnGris else null,
                 modifier = Modifier
                     .fillMaxSize()
                     .clickable(onClick = onOpenFullscreen)
+            )
+        }
+        noDisponible?.let {
+            EtiquetaNoDisponible(
+                vendido = it == EstadoAuto.VENDIDO,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(14.dp)
             )
         }
         car.badge?.let {
@@ -975,12 +1117,12 @@ private fun Gallery(detail: CarDetail, activeImg: Int, onSelect: (Int) -> Unit, 
             "${activeImg + 1}/${gallery.size}",
             color = KarsyWhite,
             fontFamily = DmSans,
-            fontSize = 11.sp,
+            fontSize = KarsyTextSize.Caption,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 14.dp, bottom = 12.dp)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(KarsyRadius.Xl))
                 .background(Color.Black.copy(alpha = 0.55f))
                 .padding(horizontal = 9.dp, vertical = 3.dp)
         )
@@ -995,7 +1137,7 @@ private fun Gallery(detail: CarDetail, activeImg: Int, onSelect: (Int) -> Unit, 
             .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp)
     ) {
         gallery.forEachIndexed { i, src ->
-            val shape = RoundedCornerShape(10.dp)
+            val shape = RoundedCornerShape(KarsyRadius.Md)
             AsyncImage(
                 model = src,
                 contentDescription = stringResource(R.string.detail_photo_n, i + 1),
@@ -1011,7 +1153,16 @@ private fun Gallery(detail: CarDetail, activeImg: Int, onSelect: (Int) -> Unit, 
 }
 
 @Composable
-private fun DetailBody(detail: CarDetail, onOpenSeller: () -> Unit) {
+private fun DetailBody(
+    detail: CarDetail,
+    onOpenSeller: () -> Unit,
+    similares: List<Car>,
+    onCarClick: (Long) -> Unit,
+    /** Ya no está a la venta: el precio va en gris y tachado. */
+    noDisponible: Boolean = false,
+    /** Para que "Ver autos parecidos" lleve hasta "Vehículos similares". */
+    similaresRequester: BringIntoViewRequester = remember { BringIntoViewRequester() },
+) {
     val car = detail.car
     // Escudo de verificado junto al nombre del vendedor (lote o particular).
     var vendedorVerificado by remember { mutableStateOf(false) }
@@ -1048,7 +1199,7 @@ private fun DetailBody(detail: CarDetail, onOpenSeller: () -> Unit) {
             Text(
                 "${car.brand} ${car.model} ${car.year}",
                 fontFamily = Outfit,
-                fontSize = 20.sp,
+                fontSize = KarsyTextSize.Headline,
                 fontWeight = FontWeight.Bold,
                 color = KarsyCharcoal
             )
@@ -1058,14 +1209,15 @@ private fun DetailBody(detail: CarDetail, onOpenSeller: () -> Unit) {
             buildAnnotatedString {
                 append(car.price)
                 append(" ")
-                withStyle(SpanStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = KarsyMid)) {
+                withStyle(SpanStyle(fontSize = KarsyTextSize.BodyLarge, fontWeight = FontWeight.Medium, color = KarsyMid)) {
                     append(car.currency)
                 }
             },
             fontFamily = Outfit,
-            fontSize = 26.sp,
+            fontSize = KarsyTextSize.Display,
             fontWeight = FontWeight.Bold,
-            color = KarsyTeal,
+            color = if (noDisponible) KarsyMid else KarsyTealText,
+            textDecoration = if (noDisponible) TextDecoration.LineThrough else null,
         )
         Spacer(Modifier.height(18.dp))
 
@@ -1098,16 +1250,24 @@ private fun DetailBody(detail: CarDetail, onOpenSeller: () -> Unit) {
 
         SectionLabel(stringResource(R.string.detail_section_description))
         val noDescription = stringResource(R.string.detail_no_description)
-        TextCard(mostrar?.descripcion ?: detail.descripcionLarga.ifBlank { noDescription })
+        // Español (vendedor), inglés (traducción) o el idioma de la app ("sin descripción").
+        TextCard(
+            mostrar?.descripcion ?: detail.descripcionLarga.ifBlank { noDescription },
+            idioma = when {
+                mostrar?.descripcion != null -> "en"
+                detail.descripcionLarga.isBlank() -> if (enIngles) "en" else "es-MX"
+                else -> "es-MX"
+            }
+        )
         if (traduccion?.descripcion != null) {
             TranslationNote(verTraduccion) { verTraduccion = !verTraduccion }
         }
 
         SectionLabel(stringResource(R.string.detail_section_car_details))
-        TextCard(mostrar?.problemas ?: detail.detalles)
+        TextCard(mostrar?.problemas ?: detail.detalles, idioma = if (mostrar?.problemas != null) "en" else "es-MX")
 
         SectionLabel(stringResource(R.string.detail_section_seller_contact))
-        val shape = RoundedCornerShape(14.dp)
+        val shape = RoundedCornerShape(KarsyRadius.Lg)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1133,7 +1293,7 @@ private fun DetailBody(detail: CarDetail, onOpenSeller: () -> Unit) {
                     Text(
                         detail.contactoNombre,
                         fontFamily = DmSans,
-                        fontSize = 14.sp,
+                        fontSize = KarsyTextSize.BodyLarge,
                         fontWeight = FontWeight.Bold,
                         color = KarsyInk,
                         maxLines = 1,
@@ -1145,13 +1305,36 @@ private fun DetailBody(detail: CarDetail, onOpenSeller: () -> Unit) {
                 Text(
                     if (detail.sellerType == "lote") stringResource(R.string.detail_dealer_view_profile) else stringResource(R.string.detail_private_view_profile),
                     fontFamily = DmSans,
-                    fontSize = 11.5.sp,
+                    fontSize = KarsyTextSize.Small,
                     fontWeight = FontWeight.SemiBold,
-                    color = KarsyTeal,
+                    color = KarsyTealText,
                     modifier = Modifier
                         .padding(top = 3.dp)
                         .clickable(onClick = onOpenSeller)
                 )
+            }
+        }
+
+        // Vehículos similares: mismo tipo de carrocería (como la web), en una fila que se desliza.
+        if (similares.isNotEmpty()) {
+            // "Ver autos parecidos" trae esta sección a la vista.
+            Column(Modifier.bringIntoViewRequester(similaresRequester)) {
+                SectionLabel(stringResource(R.string.detail_similar_title))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    similares.forEach { s ->
+                        VehicleCard(
+                            car = s,
+                            isFavorite = false,
+                            onClick = { onCarClick(s.id) },
+                            onToggleFavorite = {},
+                            showFavorite = false,
+                            modifier = Modifier.width(280.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1159,7 +1342,7 @@ private fun DetailBody(detail: CarDetail, onOpenSeller: () -> Unit) {
 
 @Composable
 private fun FichaCell(label: String, value: String, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Md)
     Column(
         modifier
             .clip(shape)
@@ -1167,11 +1350,11 @@ private fun FichaCell(label: String, value: String, modifier: Modifier = Modifie
             .border(1.dp, KarsyBorder, shape)
             .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
-        Text(label, fontFamily = DmSans, fontSize = 11.sp, color = KarsyMid)
+        Text(label, fontFamily = DmSans, fontSize = KarsyTextSize.Caption, color = KarsyMid)
         Text(
             value,
             fontFamily = DmSans,
-            fontSize = 13.sp,
+            fontSize = KarsyTextSize.Body,
             fontWeight = FontWeight.SemiBold,
             color = KarsyCharcoal,
             modifier = Modifier.padding(top = 2.dp)
@@ -1193,30 +1376,38 @@ private fun TranslationNote(viendoTraduccion: Boolean, onToggle: () -> Unit) {
         Text(
             stringResource(if (viendoTraduccion) R.string.detail_translated else R.string.detail_original_text),
             fontFamily = DmSans,
-            fontSize = 11.sp,
+            fontSize = KarsyTextSize.Caption,
             color = KarsyMid
         )
         Spacer(Modifier.width(6.dp))
         Text(
             stringResource(if (viendoTraduccion) R.string.detail_see_original else R.string.detail_see_translation),
             fontFamily = DmSans,
-            fontSize = 11.sp,
+            fontSize = KarsyTextSize.Caption,
             fontWeight = FontWeight.SemiBold,
-            color = KarsyTeal,
+            color = KarsyTealText,
             modifier = Modifier.clickable(onClick = onToggle)
         )
     }
 }
 
 @Composable
-private fun TextCard(text: String) {
-    val shape = RoundedCornerShape(14.dp)
-    Text(
-        text,
+private fun TextCard(text: String, idioma: String) {
+    val shape = RoundedCornerShape(KarsyRadius.Lg)
+    // Justificado como en la web; en teléfonos muy angostos se lee mejor alineado a la izquierda.
+    val alineacion = if (LocalConfiguration.current.screenWidthDp < 360) TextAlign.Start else TextAlign.Justify
+    val estilo = TextStyle(
         fontFamily = DmSans,
-        fontSize = 13.sp,
+        fontSize = KarsyTextSize.Body,
         lineHeight = 21.sp,
         color = KarsyCharcoal,
+        textAlign = alineacion,
+        // Guiones con reglas del idioma del texto, para no dejar huecos grandes entre palabras.
+        hyphens = Hyphens.Auto,
+        lineBreak = LineBreak.Paragraph,
+        localeList = LocaleList(idioma)
+    )
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 20.dp)
@@ -1224,7 +1415,55 @@ private fun TextCard(text: String) {
             .background(KarsySurface)
             .border(1.dp, KarsyBorder, shape)
             .padding(horizontal = 16.dp, vertical = 14.dp)
-    )
+    ) {
+        val bloques = remember(text) { bloquesDeTexto(text) }
+        // Línea en blanco que escribió el vendedor: el alto de un renglón (el lineHeight del estilo).
+        val altoRenglon = with(LocalDensity.current) { estilo.lineHeight.toDp() }
+        bloques.forEach { bloque ->
+            when (bloque) {
+                BloqueTexto.Vacia -> Spacer(Modifier.height(altoRenglon))
+                // Cada renglón termina en salto: Justify deja ese final a la izquierda (no estira "Potencia: 188 hp").
+                is BloqueTexto.Parrafo -> Text(bloque.texto, style = estilo, modifier = Modifier.fillMaxWidth())
+                // Viñeta: el punto con ancho fijo y el texto al lado, así la segunda línea queda alineada con el texto.
+                is BloqueTexto.Vineta -> Row(Modifier.fillMaxWidth()) {
+                    Text("•", style = estilo.copy(textAlign = TextAlign.Start), modifier = Modifier.width(16.dp))
+                    Text(bloque.texto, style = estilo, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/** Partes del texto del vendedor para mostrarlo (el texto guardado no cambia). */
+internal sealed interface BloqueTexto {
+    data class Parrafo(val texto: String) : BloqueTexto
+    data class Vineta(val texto: String) : BloqueTexto
+    data object Vacia : BloqueTexto
+}
+
+/** Renglón que empieza con "* ", "- " o "• " seguido de texto. */
+private val VINETA = Regex("""^\s*[*•-]\s+(?=\S)""")
+
+/**
+ * Separa el texto en párrafos (renglones seguidos, unidos con salto), viñetas (una por renglón,
+ * sin el símbolo) y líneas en blanco, respetando lo que escribió el vendedor.
+ */
+internal fun bloquesDeTexto(texto: String): List<BloqueTexto> {
+    val bloques = mutableListOf<BloqueTexto>()
+    val parrafo = mutableListOf<String>()
+    fun cerrarParrafo() {
+        if (parrafo.isNotEmpty()) bloques += BloqueTexto.Parrafo(parrafo.joinToString("\n"))
+        parrafo.clear()
+    }
+    for (linea in texto.lines()) {
+        when {
+            linea.isBlank() -> { cerrarParrafo(); bloques += BloqueTexto.Vacia }
+            VINETA.containsMatchIn(linea) -> { cerrarParrafo(); bloques += BloqueTexto.Vineta(linea.replace(VINETA, "")) }
+            else -> parrafo += linea
+        }
+    }
+    cerrarParrafo()
+    return bloques
 }
 
 @Composable
@@ -1249,13 +1488,19 @@ private fun NotFound(onBack: () -> Unit, message: String? = null, onRetry: (() -
                 Text(
                     if (message == null) stringResource(R.string.detail_not_found) else stringResource(R.string.detail_load_error),
                     fontFamily = Outfit,
-                    fontSize = 19.sp,
+                    fontSize = KarsyTextSize.Headline,
                     fontWeight = FontWeight.Bold,
                     color = KarsyInk
                 )
-                message?.let {
-                    Text(it, fontFamily = DmSans, fontSize = 13.sp, color = KarsyMid, modifier = Modifier.padding(top = 8.dp))
-                }
+                // Sin error: el auto ya no se puede ver (retirado, o deshabilitado por el equipo).
+                Text(
+                    message ?: stringResource(R.string.detail_not_found_desc),
+                    fontFamily = DmSans,
+                    fontSize = KarsyTextSize.Body,
+                    color = KarsyMid,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
                 Spacer(Modifier.height(20.dp))
                 if (onRetry != null) {
                     PrimaryButton(text = stringResource(R.string.detail_retry), onClick = onRetry)
@@ -1288,5 +1533,5 @@ private fun shareCar(context: Context, detail: CarDetail) {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, lineas.joinToString("\n"))
     }
-    context.startActivity(Intent.createChooser(intent, context.getString(R.string.detail_share)))
+    runCatching { context.startActivity(Intent.createChooser(intent, context.getString(R.string.detail_share))) }
 }

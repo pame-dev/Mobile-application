@@ -42,7 +42,7 @@
     <string name="help_q_rejected">¿Por qué rechazaron mi publicación?</string>
     <string name="help_a_rejected">En Mi panel verás el motivo. Toca “Corregir y reenviar”, cambia lo que se indica y vuelve a enviarla.</string>
     <string name="help_q_featured">¿Qué es un destacado?</string>
-    <string name="help_a_featured">Un destacado hace que tu auto aparezca en la sección Destacados, al inicio de Karsy, durante 30 días. Es solo para lotes: se pide desde Mi panel o desde tu publicación y el equipo de Karsy lo activa cuando confirma tu pago.</string>
+    <string name="help_a_featured">Un destacado hace que tu auto aparezca en la sección Destacados, al inicio de Karsy, durante %1$d días. Es solo para lotes: se pide desde Mi panel o desde tu publicación y el equipo de Karsy lo activa cuando confirma tu pago.</string>
     <string name="help_q_featured_cost">¿Cuánto cuesta destacar y cómo pago?</string>
     <string name="help_a_featured_cost">Destacar es solo para lotes. Al pedirlo verás el precio, la cuenta (banco y CLABE) y tu referencia. Transfiere desde tu banco, escribe la referencia en el concepto y sube el comprobante. Revisamos tu pago en máximo 24 horas hábiles. El pago no es reembolsable.</string>
     <string name="help_q_verify">¿Cómo verifico mi cuenta?</string>
@@ -132,6 +132,7 @@
     <string name="auth_error_complete_required">Completa los campos obligatorios.</string>
     <string name="auth_error_check_red">Revisa los datos marcados en rojo.</string>
     <string name="auth_error_accept_terms">Acepta los términos y condiciones para continuar.</string>
+    <string name="auth_error_accept_privacy">Acepta la política de privacidad para continuar.</string>
     <string name="auth_lote_title">Crear perfil de lote</string>
     <string name="auth_lote_subtitle">Registra tu lote para comenzar a publicar vehículos.</string>
     <string name="auth_section_manager">Datos del responsable</string>
@@ -229,6 +230,7 @@
     <string name="home_stat_models">Modelos</string>
     <string name="home_toast_register_favorites">Regístrate para guardar tus favoritos</string>
     <string name="home_toast_register_publish">Regístrate para publicar tu vehículo</string>
+    <string name="home_toast_register_notifications">Regístrate para recibir avisos</string>
     <string name="home_featured_title">Vehículos destacados</string>
     <string name="home_featured_subtitle">Selección especial de nuestra plataforma</string>
     <string name="home_all_title">Todos los vehículos</string>
@@ -260,7 +262,6 @@
     <string name="nav_lots">Lotes</string>
     <string name="nav_favorites">Favoritos</string>
     <string name="nav_profile">Perfil</string>
-    <string name="nav_toast_register_profile">Regístrate o inicia sesión para ver tu perfil</string>
     <string name="home_notifications">Notificaciones</string>
     <string name="home_logout_title">¿Cerrar sesión?</string>
     <string name="home_logout_message">¿Estás seguro de que deseas salir de tu cuenta de Karsy? Tendrás que iniciar sesión de nuevo para gestionar tus vehículos.</string>
@@ -334,15 +335,20 @@
     <string name="detail_see_translation">Ver traducción</string>
     <string name="detail_section_car_details">Detalles del auto</string>
     <string name="detail_section_seller_contact">Contacto del vendedor</string>
+    <string name="detail_similar_title">Vehículos similares</string>
     <string name="detail_dealer_view_profile">Lote · Ver perfil</string>
     <string name="detail_private_view_profile">Particular · Ver perfil</string>
-    <string name="detail_not_found">Vehículo no encontrado</string>
+    <string name="detail_not_found">Este auto ya no está disponible</string>
+    <string name="detail_not_found_desc">Puede que ya no esté publicado o que se haya retirado. Mira otros autos en Karsy.</string>
     <string name="detail_load_error">No se pudo cargar el vehículo</string>
     <string name="detail_retry">Reintentar</string>
     <string name="detail_already_reported">Ya habías reportado esta publicación.</string>
     <string name="detail_contact_info_title">Información de contacto</string>
     <string name="detail_close">Cerrar</string>
     <string name="detail_no_phone">Sin teléfono registrado</string>
+    <string name="detail_contact_error">No pudimos cargar los datos del vendedor. Revisa tu conexión.</string>
+    <string name="detail_no_dialer">No encontramos una app para llamar. Copiamos el número.</string>
+    <string name="detail_no_whatsapp_app">No pudimos abrir WhatsApp. Copiamos el número.</string>
     <string name="detail_whatsapp_number">WhatsApp: %1$s</string>
     <string name="detail_no_whatsapp">Sin WhatsApp</string>
     <string name="detail_prefers_whatsapp">Prefiere que le escribas por WhatsApp</string>
@@ -364,7 +370,11 @@
     <string name="detail_safety_pay1">No des anticipos, “apartados” ni depósitos antes de ver el auto en persona.</string>
     <string name="detail_safety_pay2">Desconfía de precios muy por debajo del mercado o de prisas por cerrar el trato.</string>
     <string name="detail_safety_pay3">Paga solo al recibir la factura endosada a tu nombre y las llaves; mejor por transferencia, con comprobante.</string>
-    <string name="detail_whatsapp_message">Hola, me interesa tu %1$s %2$d que vi en Karsy.</string>
+    <string name="detail_wa_hello">Hola %1$s 👋</string>
+    <string name="detail_wa_hello_anon">Hola 👋</string>
+    <string name="detail_wa_intro">Soy %1$s. Vi tu *%2$s* en Karsy:</string>
+    <string name="detail_wa_intro_anon">Vi tu *%1$s* en Karsy:</string>
+    <string name="detail_wa_question">¿Sigue disponible?</string>
     <string name="detail_seller_dealer">Lote</string>
     <string name="detail_seller_private">Particular</string>
     <string name="detail_profile_title">Perfil</string>
@@ -412,6 +422,7 @@
     <string name="profile_dashboard_hidden_listings">Publicaciones ocultas</string>
     <string name="profile_dashboard_hidden_desc">No aparecen en Mis publicaciones de tu perfil. Puedes volver a mostrarlas cuando quieras.</string>
     <string name="profile_dashboard_unhide">Mostrar en perfil</string>
+    <string name="profile_dashboard_more_actions">Más acciones</string>
     <string name="detail_owner_sold_title">¿Marcar como vendido?</string>
     <string name="detail_owner_sold_desc">Dejará de aparecer para los compradores y quienes lo tengan en favoritos verán que ya se vendió. Puedes volver a marcarlo como disponible cuando quieras.</string>
     <string name="detail_owner_sold_confirm">Confirmar</string>
@@ -428,7 +439,10 @@
     <string name="detail_sold_owner_title">Marcaste esta publicación como vendida</string>
     <string name="detail_sold_desc">El vendedor lo marcó como vendido; ya no está disponible.</string>
     <string name="detail_sold_owner_desc">Ya no aparece para los compradores. Si la venta no se concretó, márcala como disponible.</string>
-    <string name="detail_sold_unavailable">Vehículo vendido</string>
+    <string name="detail_unavailable_title">Este auto ya no está disponible</string>
+    <string name="detail_unavailable_desc">El vendedor lo pausó o ya no está publicado. Mira autos parecidos.</string>
+    <string name="detail_unavailable_badge">No disponible</string>
+    <string name="detail_see_similar">Ver autos parecidos</string>
     <string name="sold_via_inside">Vendido dentro de la app</string>
     <string name="sold_via_outside">Vendido fuera de la app</string>
     <string name="detail_disabled_reason">Motivo: %1$s</string>
@@ -570,7 +584,7 @@
     <string name="featured_pay_clabe">CLABE</string>
     <string name="featured_pay_reference">Referencia</string>
     <string name="featured_pay_holder_note">Tu banco te mostrará el nombre del titular al ingresar la CLABE.</string>
-    <string name="featured_pay_step2">En el concepto escribe tu referencia:</string>
+    <string name="featured_pay_step2">En el concepto de tu transferencia escribe:</string>
     <string name="featured_pay_step3">Sube la foto o PDF del comprobante.</string>
     <string name="featured_pay_receipt_label">Comprobante (JPG, PNG o PDF, máx. %1$d MB)</string>
     <string name="featured_pay_copy">Copiar</string>
@@ -630,14 +644,13 @@
     <string name="profile_edit_email_locked">El correo no se puede cambiar.</string>
     <string name="profile_edit_responsible">Responsable</string>
     <!-- Historial -->
-    <string name="profile_history_title">🕘 Historial</string>
+    <string name="profile_history_title">🕘 Vistos recientemente</string>
     <string name="profile_history_empty">Aún no has visto ningún vehículo.</string>
     <!-- Perfil -->
     <string name="profile_title">Mi perfil</string>
-    <string name="profile_history_cd">Historial</string>
+    <string name="profile_history_cd">Vistos recientemente</string>
     <string name="profile_settings_cd">Configuración</string>
-    <string name="profile_panel_admin">Panel admin</string>
-    <string name="profile_panel_seller">Mi panel</string>
+    <string name="profile_panel_seller">Mis autos</string>
     <string name="profile_badge_admin">Administrador</string>
     <string name="profile_badge_lot">Lote</string>
     <string name="profile_verification_field_label">Constancia de Situación Fiscal</string>
@@ -663,12 +676,18 @@
     <string name="profile_curp_sent">Recibimos tu CURP. La revisaremos pronto.</string>
     <string name="profile_my_posts">Mis publicaciones</string>
     <string name="profile_no_posts">Aún no tienes publicaciones.</string>
+    <string name="profile_publish_first">Publicar mi vehículo</string>
+    <string name="core_empty_explore">Explorar vehículos</string>
     <string name="profile_hidden_posts">Publicaciones ocultas (%1$d)</string>
     <string name="profile_hidden_posts_desc">No aparecen en Mis publicaciones. Abre una para volver a mostrarla.</string>
     <string name="profile_stat_posts">Publicaciones</string>
     <string name="profile_stat_sold">Vendidos</string>
     <string name="profile_stat_active">Activas</string>
     <string name="profile_saved">Perfil guardado.</string>
+    <string name="profile_view_sent_document">Ver documento enviado</string>
+    <string name="profile_curp_sent_value">CURP enviada: %1$s</string>
+    <string name="profile_document_open_error">No se pudo abrir el documento.</string>
+    <string name="profile_cover_updated">Portada actualizada.</string>
     <string name="profile_photo_updated">Foto actualizada.</string>
     <!-- Estado de la publicación (solo etiqueta visible) -->
     <string name="profile_status_active">Activo</string>
@@ -714,6 +733,15 @@
     <string name="publish_not_applicable">No aplica</string>
     <string name="publish_error_body_type">Elige el tipo de carro.</string>
     <string name="publish_error_color">Elige el color.</string>
+    <string name="publish_error_color_other">Escribe el color del vehículo.</string>
+    <string name="publish_color_other_label">Especifica el color</string>
+    <string name="publish_color_other_hint">Ej. Gris Oxford, Azul eléctrico…</string>
+    <string name="publish_error_transmission_other">Escribe la transmisión.</string>
+    <string name="publish_transmission_other_label">Especifica la transmisión</string>
+    <string name="publish_transmission_other_hint">Ej. Semiautomática, Secuencial…</string>
+    <string name="publish_error_body_type_other">Escribe el tipo de carro.</string>
+    <string name="publish_body_type_other_label">Especifica el tipo de carro</string>
+    <string name="publish_body_type_other_hint">Ej. Crossover, Deportivo…</string>
     <string name="publish_error_required_photos">Falta subir: %1$s.</string>
     <string name="publish_error_duplicate_photos">Se detectaron fotos repetidas. Todas las fotos deben ser diferentes.</string>
     <string name="publish_error_not_car">No parece un auto: %1$s. Cámbiala por una foto donde se vea el vehículo.</string>
@@ -806,12 +834,19 @@
     <string name="publish_engine_hint">Recomendada: una foto del motor con el cofre abierto da más confianza a los compradores.</string>
     <string name="publish_photo_looks_exterior">Parece del exterior del auto. Si te equivocaste, sube una del tablero donde se vea el kilometraje.</string>
     <string name="publish_pick_from_gallery">Elegir de galería</string>
+    <string name="publish_take_photo">Tomar foto</string>
+    <string name="publish_retake_photo">Volver a tomar</string>
+    <string name="publish_take_another">Tomar otra</string>
+    <string name="publish_gallery">Galería</string>
+    <string name="publish_extra_photo">Foto adicional</string>
+    <string name="publish_camera_reminder">con el teléfono horizontal</string>
+    <string name="publish_camera_unavailable">No encontramos una app de cámara. Elige la foto de la galería.</string>
     <string name="publish_description_title">Descripción del auto</string>
     <string name="publish_description_placeholder">Una buena descripción aumenta las visitas</string>
     <string name="publish_imperfections_title">Detalles o imperfecciones</string>
     <string name="publish_imperfections_placeholder">La transparencia genera confianza en los compradores</string>
-    <string name="publish_tip_full">Los anuncios con descripción completa reciben %1$s que los incompletos.</string>
-    <string name="publish_tip_bold">%1$d%% más contactos</string>
+    <string name="publish_tip_full">Una descripción completa y honesta da %1$s a los compradores y ayuda a que te contacten.</string>
+    <string name="publish_tip_bold">más confianza</string>
     <string name="publish_spec_model">Modelo</string>
     <string name="publish_spec_year">Año</string>
     <string name="publish_spec_brand">Marca</string>
@@ -910,7 +945,7 @@
     <string name="admin1_reject_other_desc">Especifica el motivo en los comentarios adicionales.</string>
 
     <!-- Administración (2) -->
-    <string name="admin2_section_home">Inicio</string>
+    <string name="admin2_section_home">Resumen</string>
     <string name="admin2_section_users">Usuarios</string>
     <string name="admin2_section_lots">Lotes</string>
     <string name="admin2_section_vehicles">Vehículos</string>
@@ -918,6 +953,15 @@
     <string name="admin2_section_featured">Destacados</string>
     <string name="admin2_section_verifications">Verificación</string>
     <string name="admin2_administrator">Administrador</string>
+    <string name="admin2_moderator">Moderador</string>
+    <string name="admin2_group_panel">PANEL</string>
+    <string name="admin2_group_account">TU CUENTA</string>
+    <string name="home_menu_group_admin">ADMINISTRACIÓN</string>
+    <string name="home_menu_pending_cd">%1$d pendientes</string>
+    <string name="nav_profile_pending_cd">%1$s, hay pendientes en el panel</string>
+    <string name="admin2_go_karsy">Ir a Karsy</string>
+    <string name="admin2_notifications_cd">Notificaciones</string>
+    <string name="admin2_settings_cd">Configuración</string>
     <string name="admin2_logout">Cerrar sesión</string>
     <string name="admin2_last_days">Últimos %1$d días</string>
     <string name="admin2_range_short">%1$dd</string>
@@ -1010,6 +1054,8 @@
     <string name="admin2_pay_bank">Banco</string>
     <string name="admin2_pay_clabe">CLABE (18 dígitos)</string>
     <string name="admin2_pay_missing">Mientras no guardes tu banco y CLABE, nadie puede pedir destacados.</string>
+    <string name="admin2_pay_missing_readonly">El administrador aún no guarda el banco y la CLABE: nadie puede pedir destacados.</string>
+    <string name="admin2_pay_readonly">Solo el administrador puede cambiar estos datos.</string>
     <string name="admin2_pay_saved">Datos de pago guardados.</string>
     <string name="admin2_pay_load_error">No se pudieron leer los datos de pago.</string>
     <string name="admin2_pay_error_price">El precio debe ser mayor a 0 y de máximo $100,000.</string>
@@ -1060,6 +1106,13 @@
     <string name="admin2_verif_reviewed_by">Revisado por</string>
     <string name="admin2_verif_open_error">No encontramos una app para abrir el documento.</string>
     <string name="admin2_value_all">Todos</string>
+    <string name="admin2_value_to_review">Por revisar</string>
+    <string name="admin2_value_published">Publicadas</string>
+    <string name="admin2_value_blocked">Bloqueadas</string>
+    <string name="admin2_value_inactive">Inactivas</string>
+    <string name="admin2_value_all_f">Todas</string>
+    <string name="admin2_row_new">Nueva</string>
+    <string name="admin2_row_edit">Edición</string>
     <string name="admin2_value_active">Activo</string>
     <string name="admin2_value_suspended">Suspendido</string>
     <string name="admin2_value_individual">Particular</string>
@@ -1072,7 +1125,6 @@
     <string name="admin2_value_sold">Vendido</string>
     <string name="admin2_value_resolved">Atendido</string>
     <string name="admin2_value_dismissed">Descartado</string>
-    <string name="admin2_value_closed">Resueltos</string>
     <string name="admin2_review_enable">Rehabilitar publicación</string>
     <string name="admin2_review_approve_reenables">Esta publicación está deshabilitada. Si apruebas los cambios, se volverá a habilitar.</string>
     <string name="admin2_value_user">Usuario</string>
@@ -1133,7 +1185,7 @@
     <string name="admin2_featured_list_title">Solicitudes de destacado</string>
     <string name="admin2_requested_by">Solicitado por</string>
     <string name="admin2_review_account_title">Revisar cuenta reportada</string>
-    <string name="admin2_review_keep_account">No suspender</string>
+    <string name="admin2_review_keep_account">Descartar</string>
     <string name="admin2_account_listings">Publicaciones de la cuenta (%1$d)</string>
     <string name="admin2_account_no_listings">Esta cuenta no tiene publicaciones.</string>
     <string name="admin2_badge_reported">Reportada</string>
@@ -1255,6 +1307,9 @@
     <string name="core_terms_prefix">"Acepto los "</string>
     <string name="core_terms_link">términos y condiciones</string>
     <string name="core_terms_suffix">" de KARSY."</string>
+    <string name="core_privacy_prefix">"Acepto la "</string>
+    <string name="core_privacy_link">política de privacidad</string>
+    <string name="core_privacy_suffix">" de KARSY."</string>
     <!-- Modo de usuario -->
     <string name="core_mode_guest">Visitante</string>
     <string name="core_mode_particular">Particular</string>
@@ -1298,6 +1353,7 @@
     <string name="core_error_no_permission">No tienes permiso para hacer esto.</string>
     <string name="core_error_no_connection">Sin conexión con el servidor. Revisa tu Internet.</string>
     <string name="core_error_read_image">No se pudo leer la imagen.</string>
+    <string name="core_cargando_bloqueo">Procesando… no cierres esta pantalla.</string>
     <string name="core_error_verify_email">Verifica tu correo para continuar.</string>
     <string name="core_error_sign_in_failed">No se pudo iniciar sesión.</string>
     <string name="core_error_no_karsy_account">Este usuario no tiene una cuenta de Karsy.</string>
@@ -1389,6 +1445,9 @@
     <string name="notif_verification_approved">¡Tu cuenta de Karsy fue verificada! Ya aparece la insignia en tu perfil.</string>
     <string name="notif_verification_rejected">No pudimos verificar tu cuenta. Revisa el motivo y vuelve a enviarla desde tu perfil.</string>
     <string name="notif_payment_featured">Llegó un pago para destacar “%1$s”. Revísalo en Destacados.</string>
+    <string name="notif_listing_to_review">Hay una publicación nueva por revisar: “%1$s”. Revísala en Vehículos.</string>
+    <string name="notif_edit_to_review">Editaron “%1$s” y hay cambios por revisar. Revísalos en Vehículos.</string>
+    <string name="notif_new_report">Reportaron “%1$s”. Revísalo en Reportes.</string>
     <string name="notif_prefs_title">Elegir qué avisos recibir</string>
     <string name="notif_prefs_system_off">Las notificaciones de Karsy están apagadas en tu teléfono. Toca aquí para activarlas.</string>
     <string name="notif_prefs_prices">Precios de tus favoritos</string>
@@ -1449,6 +1508,8 @@
     <string name="lot_call">Llamar</string>
     <string name="lot_whatsapp">WhatsApp</string>
     <string name="lot_directions">Cómo llegar</string>
+    <string name="lot_address_label">Dirección</string>
+    <string name="lot_hours_label">Horario</string>
     <string name="lot_whatsapp_message">Hola, vi su lote %1$s en Karsy y me gustaría más información.</string>
     <string name="lot_inventory_title">Vehículos en venta</string>
     <string name="lot_search_placeholder">Buscar marca o modelo…</string>
@@ -1539,4 +1600,13 @@
     <string name="admin3_export_excel">Excel: para analizar los números</string>
     <string name="admin3_export_pdf">PDF: reporte para presentar o guardar</string>
     <string name="admin3_cancel">Cancelar</string>
+    <string name="admin2_posts_breakdown">%1$d (%2$s)</string>
+    <plurals name="admin2_count_active"><item quantity="one">%d activa</item><item quantity="other">%d activas</item></plurals>
+    <plurals name="admin2_count_sold"><item quantity="one">%d vendida</item><item quantity="other">%d vendidas</item></plurals>
+    <plurals name="admin2_count_paused"><item quantity="one">%d pausada</item><item quantity="other">%d pausadas</item></plurals>
+    <plurals name="admin2_count_disabled"><item quantity="one">%d deshabilitada</item><item quantity="other">%d deshabilitadas</item></plurals>
+    <plurals name="admin2_count_review"><item quantity="one">%d en revisión</item><item quantity="other">%d en revisión</item></plurals>
+    <plurals name="admin2_count_rejected"><item quantity="one">%d rechazada</item><item quantity="other">%d rechazadas</item></plurals>
+    <plurals name="detail_seller_for_sale"><item quantity="one">%1$s · %2$d en venta</item><item quantity="other">%1$s · %2$d en venta</item></plurals>
+    <plurals name="detail_seller_sold"><item quantity="one">%d vendido</item><item quantity="other">%d vendidos</item></plurals>
 </resources>

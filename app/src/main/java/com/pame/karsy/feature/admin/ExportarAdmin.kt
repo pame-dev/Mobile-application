@@ -1,5 +1,8 @@
 package com.pame.karsy.feature.admin
 
+import androidx.compose.ui.text.style.TextAlign
+import com.pame.karsy.core.components.TextoAviso
+import com.pame.karsy.core.components.TituloAviso
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -7,7 +10,6 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
@@ -37,8 +39,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.pame.karsy.R
+import com.pame.karsy.core.components.AvisoKarsy
 import com.pame.karsy.core.locale.Idioma
 import com.pame.karsy.core.locale.texto
 import com.pame.karsy.core.theme.DmSans
@@ -47,6 +49,7 @@ import com.pame.karsy.core.theme.KarsyMid
 import com.pame.karsy.core.theme.KarsyNavy
 import com.pame.karsy.core.theme.KarsySurface
 import com.pame.karsy.core.theme.KarsyTeal
+import com.pame.karsy.core.theme.KarsyTextSize
 import com.pame.karsy.core.theme.KarsyWhite
 import com.pame.karsy.core.theme.Outfit
 import com.pame.karsy.core.util.Traductor
@@ -530,7 +533,7 @@ fun ExportarAdminBoton(vm: AdminViewModel) {
         Text(
             stringResource(if (exportando) R.string.admin3_exporting else R.string.admin3_export),
             fontFamily = DmSans,
-            fontSize = 13.sp,
+            fontSize = KarsyTextSize.Body,
             fontWeight = FontWeight.SemiBold,
             color = KarsyInk
         )
@@ -559,7 +562,7 @@ fun ExportarAdminBoton(vm: AdminViewModel) {
                 }.onSuccess { ExportarPanel.compartir(context, it, R.string.admin3_export_title) }
                     .onFailure {
                         if (it is CancellationException) throw it // se salió del panel: sin aviso de error
-                        Toast.makeText(context, texto(R.string.admin3_export_error), Toast.LENGTH_LONG).show()
+                        AvisoKarsy.mostrar(texto(R.string.admin3_export_error), error = true)
                     }
                 exportando = false
             }
@@ -567,12 +570,10 @@ fun ExportarAdminBoton(vm: AdminViewModel) {
         AlertDialog(
             onDismissRequest = { dialogo = false },
             containerColor = KarsySurface,
-            title = {
-                Text(stringResource(R.string.admin3_export_title), fontFamily = Outfit, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = KarsyInk)
-            },
+            title = { TituloAviso(stringResource(R.string.admin3_export_title), onClose = { dialogo = false }, fontSize = KarsyTextSize.TitleLarge) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.admin3_export_sub), fontFamily = DmSans, fontSize = 13.sp, color = KarsyMid)
+                    Text(stringResource(R.string.admin3_export_sub), fontFamily = DmSans, fontSize = KarsyTextSize.Body, color = KarsyMid, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                     OutlinedButton(onClick = { elegir(false) }, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.admin3_export_excel), fontFamily = DmSans, color = KarsyInk)
                     }

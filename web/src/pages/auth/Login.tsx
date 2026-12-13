@@ -6,11 +6,24 @@ import { useUi } from '../../components/Ui'
 import { EmailNotVerifiedError, mensajeUsuario, signIn } from '../../data/auth'
 import { useI18n } from '../../i18n/I18nContext'
 import { useSession } from '../../session/SessionContext'
+import { CargandoBloqueo } from '../../components/CargandoBloqueo'
 
 /** A dónde volver después de entrar (la pantalla que pidió iniciar sesión) o al inicio. */
 export function destinoDe(state: unknown): string {
   const from = (state as { from?: string } | null)?.from
   return from && from.startsWith('/') && !from.startsWith('/login') ? from : '/'
+}
+
+/**
+ * A dónde entrar después de iniciar sesión (como enterAs de la app): a la pantalla que pidió el
+ * login (p. ej. un auto o Publicar); si se entró desde el inicio, según el rol: equipo → panel de
+ * administración, lote → Mi panel, particular → inicio.
+ */
+function destinoAlEntrar(cuenta: { rolPanel: string | null; tipoCuenta: string }, state: unknown): string {
+  const destino = destinoDe(state)
+  if (destino !== '/') return destino
+  if (cuenta.rolPanel) return '/admin'
+  return cuenta.tipoCuenta === 'lote' ? '/panel' : '/'
 }
 
 /** Inicio de sesión (LoginScreen + LoginViewModel de la app). */
@@ -47,7 +60,7 @@ export function Login() {
         return
       }
       toast(t('auth.login.hello', { nombre: r.account.nombre.split(' ')[0] }))
-      navigate(destinoDe(location.state), { replace: true })
+      navigate(destinoAlEntrar(r.account, location.state), { replace: true })
     } catch (e) {
       setLoading(false)
       if (e instanceof EmailNotVerifiedError) {
@@ -58,8 +71,8 @@ export function Login() {
 
   return (
     <AuthShell title={t('auth.login.artTitle')} sub={t('auth.login.artSub')}>
-      <BackButton onClick={() => navigate('/')} />
-      <h1>{t('auth.login.title')}</h1>
+      <CargandoBloqueo visible={loading} />
+      <BackButton onClick={() => navigate('/')} title={t('auth.login.title')} />
       <form className="col gap-4"
         onSubmit={(e) => {
           e.preventDefault()

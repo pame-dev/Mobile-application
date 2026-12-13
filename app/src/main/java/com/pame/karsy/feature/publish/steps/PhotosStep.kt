@@ -4,6 +4,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import com.pame.karsy.core.theme.KarsyCoral
+import com.pame.karsy.core.theme.KarsyRadius
+import com.pame.karsy.core.theme.KarsyRedSoft
+import com.pame.karsy.core.theme.KarsyTextSize
 import com.pame.karsy.core.theme.karsyTint
 import androidx.compose.material3.CircularProgressIndicator
 import com.pame.karsy.core.util.DetectorAutos
@@ -12,7 +16,18 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.BoxWithConstraints
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.widget.Toast
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.core.content.FileProvider
+import java.io.File
+import java.util.UUID
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,7 +71,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.pame.karsy.R
 import com.pame.karsy.core.theme.DmSans
@@ -73,18 +87,67 @@ import com.pame.karsy.feature.publish.PublishViewModel
 private data class PhotoSlot(val label: String, val image: Uri?)
 
 /** Rojo coral de los avisos de error de fotos. */
-private val AlertCoral = Color(0xFFE65B5B)
+private val AlertCoral = KarsyCoral
 
 private val slotLabels = PublishViewModel.ETIQUETAS_ANGULOS
 
 /** [targetSlot] del recuadro de la foto del motor (después de los ángulos). */
 private val SLOT_MOTOR = slotLabels.size
 
+/** [targetSlot] de las fotos adicionales (solo con la cámara: la galería tiene su propio selector). */
+private val SLOT_EXTRAS = slotLabels.size + 1
+
+/**
+ * Archivo nuevo donde la cámara guarda la foto (cache/fotos_camara, compartido con la app de
+ * cámara por el FileProvider). Al tapar las placas se hace una copia derecha y reducida, así
+ * que estas son temporales: se borran las de hace más de un día.
+ */
+private fun nuevaFotoCamara(context: Context): Uri {
+    val dir = File(context.cacheDir, "fotos_camara").apply { mkdirs() }
+    val limite = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+    dir.listFiles()?.filter { it.lastModified() < limite }?.forEach { it.delete() }
+    return FileProvider.getUriForFile(context, "${context.packageName}.archivos", File(dir, "${UUID.randomUUID()}.jpg"))
+}
+
 /** Paso 2: fotos del vehículo (una por ángulo, se suben a Storage al publicar). */
 @Composable
 fun PhotosStep(form: PublishViewModel, onNext: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
-    var targetSlot by remember { mutableIntStateOf(0) }
+    // Guardados: la app de cámara puede hacer que Android cierre Karsy mientras se toma la foto.
+    var targetSlot by rememberSaveable { mutableIntStateOf(0) }
+    var fotoCamara by rememberSaveable { mutableStateOf<Uri?>(null) }
+    val hayCamara = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
+    val camara = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = fotoCamara
+        fotoCamara = null
+        if (!ok || uri == null) return@rememberLauncherForActivityResult
+        // La foto entra igual que una de la galería (placas, huellas, que sea auto, etc.).
+        when (targetSlot) {
+            SLOT_MOTOR -> form.setEnginePhoto(context, uri)
+            SLOT_EXTRAS -> form.addExtraPhotos(context, listOf(uri))
+            else -> form.setAnglePhoto(context, targetSlot, uri)
+        }
+    }
+    val recordatorio = stringResource(R.string.publish_camera_reminder)
+    val sinAppCamara = stringResource(R.string.publish_camera_unavailable)
+    /** Abre la cámara para [slot] y recuerda qué foto toca y que el teléfono vaya horizontal. */
+    fun abrirCamara(slot: Int, etiqueta: String) {
+        targetSlot = slot
+        val uri = nuevaFotoCamara(context)
+        fotoCamara = uri
+        try {
+            camara.launch(uri)
+            // Se ve encima de la cámara.
+            Toast.makeText(context, "$etiqueta · $recordatorio", Toast.LENGTH_LONG).show()
+        } catch (_: ActivityNotFoundException) {
+            fotoCamara = null
+            Toast.makeText(context, sinAppCamara, Toast.LENGTH_SHORT).show()
+        } catch (_: SecurityException) {
+            // Algunas versiones de Android la bloquean; queda la galería.
+            fotoCamara = null
+            Toast.makeText(context, sinAppCamara, Toast.LENGTH_SHORT).show()
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         if (targetSlot == SLOT_MOTOR) form.setEnginePhoto(context, uri) else form.setAnglePhoto(context, targetSlot, uri)
@@ -93,9 +156,6 @@ fun PhotosStep(form: PublishViewModel, onNext: () -> Unit, onBack: () -> Unit) {
     val extrasPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(PublishViewModel.MAX_FOTOS - slotLabels.size)
     ) { uris -> form.addExtraPhotos(context, uris) }
-
-    // Al editar, también se tapan las placas de las fotos que ya estaban publicadas.
-    LaunchedEffect(form.loadingEdit) { form.taparPlacasExistentes(context) }
 
     // Si falta alguna foto o hay repetidas, se sube al inicio para que se vea el aviso.
     val scrollState = rememberScrollState()
@@ -119,14 +179,15 @@ fun PhotosStep(form: PublishViewModel, onNext: () -> Unit, onBack: () -> Unit) {
         Text(
             stringResource(R.string.publish_photos_plates_hint),
             fontFamily = DmSans,
-            fontSize = 12.sp,
+            fontSize = KarsyTextSize.Small,
             color = KarsyMid,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
         slotLabels.forEachIndexed { i, labelRes ->
             val uri = form.photos[i]
+            val etiqueta = stringResource(labelRes)
             PhotoSlotCard(
-                slot = PhotoSlot(stringResource(labelRes), uri),
+                slot = PhotoSlot(etiqueta, uri),
                 isDashboard = i == 4,
                 // Borde rojo: falta la foto (después de intentar avanzar), está repetida o no parece auto.
                 hasError = (form.photosAttempted && uri == null) ||
@@ -145,13 +206,15 @@ fun PhotosStep(form: PublishViewModel, onNext: () -> Unit, onBack: () -> Unit) {
                 onPick = {
                     targetSlot = i
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }
+                },
+                onCamera = if (hayCamara) ({ abrirCamara(i, etiqueta) }) else null
             )
         }
         // Foto del motor: recomendada (no bloquea si falta).
         val motor = form.enginePhoto
+        val etiquetaMotor = stringResource(R.string.publish_photo_engine)
         PhotoSlotCard(
-            slot = PhotoSlot(stringResource(R.string.publish_photo_engine), motor),
+            slot = PhotoSlot(etiquetaMotor, motor),
             isDashboard = false,
             hasError = motor != null && (motor in form.duplicatePhotos || motor in form.fotosAjenas),
             status = when {
@@ -168,6 +231,7 @@ fun PhotosStep(form: PublishViewModel, onNext: () -> Unit, onBack: () -> Unit) {
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
             },
+            onCamera = if (hayCamara) ({ if (!form.motorSinLugar) abrirCamara(SLOT_MOTOR, etiquetaMotor) }) else null,
             onRemove = if (motor != null) form::removeEnginePhoto else null
         )
         ExtraPhotosCard(
@@ -177,6 +241,10 @@ fun PhotosStep(form: PublishViewModel, onNext: () -> Unit, onBack: () -> Unit) {
             total = form.fotosElegidas.size,
             canAdd = form.extraPhotosLeft > 0,
             onAdd = { extrasPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onCamera = if (hayCamara) {
+                val etiqueta = stringResource(R.string.publish_extra_photo)
+                ({ abrirCamara(SLOT_EXTRAS, etiqueta) })
+            } else null,
             onRemove = form::removeExtraPhoto,
             isProcessing = form::procesandoFoto
         )
@@ -191,13 +259,15 @@ private fun ExtraPhotosCard(
     total: Int,
     canAdd: Boolean,
     onAdd: () -> Unit,
+    /** Tomar una foto con la cámara; null si el teléfono no tiene cámara. */
+    onCamera: (() -> Unit)?,
     onRemove: (Uri) -> Unit,
     isProcessing: (Uri) -> Boolean,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(KarsyRadius.Lg))
             .background(KarsySurface)
             .padding(12.dp)
     ) {
@@ -205,7 +275,7 @@ private fun ExtraPhotosCard(
             Text(
                 stringResource(R.string.publish_extra_photos),
                 fontFamily = DmSans,
-                fontSize = 13.sp,
+                fontSize = KarsyTextSize.Body,
                 fontWeight = FontWeight.SemiBold,
                 color = KarsyCharcoal,
                 modifier = Modifier.weight(1f)
@@ -213,7 +283,7 @@ private fun ExtraPhotosCard(
             Text(
                 stringResource(R.string.publish_photos_count, total, PublishViewModel.MAX_FOTOS),
                 fontFamily = DmSans,
-                fontSize = 12.sp,
+                fontSize = KarsyTextSize.Small,
                 color = KarsyMid
             )
         }
@@ -238,12 +308,23 @@ private fun ExtraPhotosCard(
                 }
             }
         }
-        Row(
+        if (canAdd && onCamera != null) {
+            // Con cámara: tomar (de una en una, "Tomar otra" después de la primera) o elegir varias.
+            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PhotoButton(
+                    Icons.Outlined.PhotoCamera,
+                    stringResource(if (photos.isEmpty()) R.string.publish_take_photo else R.string.publish_take_another),
+                    onCamera,
+                    Modifier.weight(1f)
+                )
+                PhotoButton(Icons.Outlined.Image, stringResource(R.string.publish_gallery), onAdd, Modifier.weight(1f))
+            }
+        } else Row(
             modifier = Modifier
                 .padding(top = 12.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .border(1.dp, KarsyBorderMuted, RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(KarsyRadius.Md))
+                .border(1.dp, KarsyBorderMuted, RoundedCornerShape(KarsyRadius.Md))
                 .clickable(enabled = canAdd, onClick = onAdd)
                 .padding(vertical = 10.dp),
             horizontalArrangement = Arrangement.Center,
@@ -253,7 +334,7 @@ private fun ExtraPhotosCard(
             Text(
                 stringResource(if (canAdd) R.string.publish_add_more_photos else R.string.publish_photos_limit, PublishViewModel.MAX_FOTOS),
                 fontFamily = DmSans,
-                fontSize = 13.sp,
+                fontSize = KarsyTextSize.Body,
                 fontWeight = FontWeight.Medium,
                 color = if (canAdd) KarsyCharcoal else KarsyMid,
                 modifier = Modifier.padding(start = 8.dp)
@@ -264,7 +345,7 @@ private fun ExtraPhotosCard(
 
 @Composable
 private fun ExtraPhotoThumb(uri: Uri, size: Dp, isDuplicate: Boolean, processing: Boolean, onRemove: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Md)
     Box(
         Modifier
             .size(size)
@@ -315,13 +396,13 @@ private fun PhotoAlertBanner(message: String) {
     Text(
         message,
         fontFamily = DmSans,
-        fontSize = 13.sp,
+        fontSize = KarsyTextSize.Body,
         fontWeight = FontWeight.Bold,
         color = AlertCoral,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(karsyTint(AlertCoral, Color(0xFFFDF2F2)))
+            .clip(RoundedCornerShape(KarsyRadius.Md))
+            .background(karsyTint(AlertCoral, KarsyRedSoft))
             .padding(horizontal = 16.dp, vertical = 12.dp)
     )
 }
@@ -333,12 +414,14 @@ private fun PhotoSlotCard(
     hasError: Boolean,
     status: String?,
     onPick: () -> Unit,
+    /** Tomar la foto con la cámara; null si el teléfono no tiene cámara (solo galería). */
+    onCamera: (() -> Unit)?,
     onRemove: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(KarsyRadius.Lg))
             .background(KarsySurface)
             .drawBehind {
                 val stroke = 1.5.dp.toPx()
@@ -363,7 +446,7 @@ private fun PhotoSlotCard(
             Box(
                 modifier = Modifier
                     .size(width = 56.dp, height = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(KarsyRadius.Md))
                     .background(KarsyBg),
                 contentAlignment = Alignment.Center
             ) {
@@ -377,7 +460,7 @@ private fun PhotoSlotCard(
             Text(
                 slot.label,
                 fontFamily = DmSans,
-                fontSize = 13.sp,
+                fontSize = KarsyTextSize.Body,
                 fontWeight = FontWeight.SemiBold,
                 color = KarsyCharcoal,
                 modifier = Modifier.weight(1f)
@@ -385,7 +468,7 @@ private fun PhotoSlotCard(
             Box(
                 modifier = Modifier
                     .size(width = 56.dp, height = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(KarsyRadius.Md))
                     .background(KarsyBg),
                 contentAlignment = Alignment.Center
             ) {
@@ -433,38 +516,30 @@ private fun PhotoSlotCard(
             Text(
                 it,
                 fontFamily = DmSans,
-                fontSize = 12.sp,
+                fontSize = KarsyTextSize.Small,
                 fontWeight = if (hasError) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (hasError) AlertCoral else KarsyMid,
                 modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)
             )
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(KarsySurface)
-                .border(1.dp, KarsyBorderMuted, RoundedCornerShape(12.dp))
-                .clickable(onClick = onPick)
-                .padding(vertical = 10.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Outlined.Image, null, tint = KarsyMid, modifier = Modifier.size(18.dp))
-            Text(
-                stringResource(R.string.publish_pick_from_gallery),
-                fontFamily = DmSans,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = KarsyCharcoal,
-                modifier = Modifier.padding(start = 8.dp)
-            )
+        if (onCamera != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PhotoButton(
+                    Icons.Outlined.PhotoCamera,
+                    stringResource(if (slot.image == null) R.string.publish_take_photo else R.string.publish_retake_photo),
+                    onCamera,
+                    Modifier.weight(1f)
+                )
+                PhotoButton(Icons.Outlined.Image, stringResource(R.string.publish_gallery), onPick, Modifier.weight(1f))
+            }
+        } else {
+            PhotoButton(Icons.Outlined.Image, stringResource(R.string.publish_pick_from_gallery), onPick, Modifier.fillMaxWidth())
         }
         onRemove?.let {
             Text(
                 stringResource(R.string.publish_remove_photo),
                 fontFamily = DmSans,
-                fontSize = 13.sp,
+                fontSize = KarsyTextSize.Body,
                 fontWeight = FontWeight.Medium,
                 color = KarsyMid,
                 textAlign = TextAlign.Center,
@@ -476,5 +551,31 @@ private fun PhotoSlotCard(
                     .wrapContentHeight(Alignment.CenterVertically)
             )
         }
+    }
+}
+
+/** Botón con borde de los recuadros de foto ("Tomar foto", "Galería"). */
+@Composable
+private fun PhotoButton(icon: ImageVector, text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(KarsyRadius.Md))
+            .background(KarsySurface)
+            .border(1.dp, KarsyBorderMuted, RoundedCornerShape(KarsyRadius.Md))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = KarsyMid, modifier = Modifier.size(18.dp))
+        Text(
+            text,
+            fontFamily = DmSans,
+            fontSize = KarsyTextSize.Body,
+            fontWeight = FontWeight.Medium,
+            color = KarsyCharcoal,
+            maxLines = 1,
+            modifier = Modifier.padding(start = 8.dp)
+        )
     }
 }

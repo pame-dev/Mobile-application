@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pame.karsy.R
 import com.pame.karsy.core.theme.DmSans
+import com.pame.karsy.core.theme.KarsyRadius
 import com.pame.karsy.core.theme.KarsySurface
 import com.pame.karsy.core.theme.KarsyBg
 import com.pame.karsy.core.theme.KarsyBorder
@@ -39,11 +40,14 @@ import com.pame.karsy.core.theme.KarsyCharcoal
 import com.pame.karsy.core.theme.KarsyCheckBorder
 import com.pame.karsy.core.theme.KarsyTeal
 import com.pame.karsy.core.theme.KarsyTealLight
+import com.pame.karsy.core.theme.KarsyTealText
+import com.pame.karsy.core.theme.KarsyTextSize
 import com.pame.karsy.core.theme.KarsyWhite
 
 /**
- * Casilla "Acepto los términos y condiciones de KARSY" (TermsNote del mockup).
- * Tocar el enlace abre los términos ([onOpenTerms]); el resto de la fila marca la casilla.
+ * Casilla "Acepto los términos y condiciones de KARSY" (TermsNote del mockup). Con [prefix],
+ * [link] y [suffix] sirve para otro documento (p. ej. la política de privacidad).
+ * Tocar el enlace abre el documento ([onOpenTerms]); el resto de la fila marca la casilla.
  */
 @Composable
 fun TermsCheckbox(
@@ -53,8 +57,11 @@ fun TermsCheckbox(
     onOpenTerms: (() -> Unit)? = null,
     /** Borde rojo: se intentó enviar el formulario sin aceptarlos. */
     error: Boolean = false,
+    prefix: String = stringResource(R.string.core_terms_prefix),
+    link: String = stringResource(R.string.core_terms_link),
+    suffix: String = stringResource(R.string.core_terms_suffix),
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(KarsyRadius.Md)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -71,33 +78,30 @@ fun TermsCheckbox(
             modifier = Modifier
                 .padding(top = 1.dp)
                 .size(20.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(KarsyRadius.Xs))
                 .background(if (checked) KarsyTeal else KarsySurface)
-                .border(2.dp, if (checked) KarsyTeal else KarsyCheckBorder, RoundedCornerShape(6.dp)),
+                .border(2.dp, if (checked) KarsyTeal else KarsyCheckBorder, RoundedCornerShape(KarsyRadius.Xs)),
             contentAlignment = Alignment.Center
         ) {
             if (checked) {
                 Icon(Icons.Rounded.Check, contentDescription = null, tint = KarsyWhite, modifier = Modifier.size(14.dp))
             }
         }
-        val termsPrefix = stringResource(R.string.core_terms_prefix)
-        val termsLink = stringResource(R.string.core_terms_link)
-        val termsSuffix = stringResource(R.string.core_terms_suffix)
         Text(
             text = buildAnnotatedString {
-                append(termsPrefix)
-                val linkStyle = SpanStyle(color = KarsyTeal, fontWeight = FontWeight.SemiBold, textDecoration = TextDecoration.Underline)
+                append(prefix)
+                val linkStyle = SpanStyle(color = KarsyTealText, fontWeight = FontWeight.SemiBold, textDecoration = TextDecoration.Underline)
                 if (onOpenTerms != null) {
                     withLink(LinkAnnotation.Clickable("terms", TextLinkStyles(linkStyle)) { onOpenTerms() }) {
-                        append(termsLink)
+                        append(link)
                     }
                 } else {
-                    withStyle(linkStyle) { append(termsLink) }
+                    withStyle(linkStyle) { append(link) }
                 }
-                append(termsSuffix)
+                append(suffix)
             },
             fontFamily = DmSans,
-            fontSize = 12.sp,
+            fontSize = KarsyTextSize.Small,
             lineHeight = 18.sp,
             color = KarsyCharcoal
         )

@@ -41,6 +41,7 @@ import java.security.MessageDigest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.util.Calendar
+import java.util.Locale
 
 /**
  * Estado del flujo "Publicar vehículo" (4 pasos + overlay de éxito).
@@ -81,6 +82,19 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     var error by mutableStateOf<String?>(null)
         private set
 
+    /** Campos que ya muestran su error: al salir de ellos o al tocar Siguiente. */
+    var camposMarcados by mutableStateOf<Set<String>>(emptySet())
+        private set
+    /** Primer campo con error del último intento; la pantalla lo trae a la vista en cada [enfoqueSignal]. */
+    var campoAEnfocar by mutableStateOf<String?>(null)
+        private set
+    var enfoqueSignal by mutableIntStateOf(0)
+        private set
+
+    fun marcarCampo(campo: String) {
+        if (campo !in camposMarcados) camposMarcados = camposMarcados + campo
+    }
+
     var catalogs by mutableStateOf<Catalogs?>(null)
         private set
 
@@ -93,6 +107,9 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     var anio by mutableStateOf("")
     var precio by mutableStateOf("")
     var idTransmision by mutableStateOf<Long?>(null)
+        private set
+    /** Texto libre cuando la transmisión es "Otros" (columna transmision_otra). */
+    var transmisionOtra by mutableStateOf("")
     var kilometraje by mutableStateOf("")
     /** Columna recuperado_por_seguro. */
     var recuperadoPorSeguro by mutableStateOf(false)
@@ -131,10 +148,22 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
             Triple("marca", idMarca != null && !(marcaEsOtro && marcaOtra.isBlank()), R.string.publish_error_brand),
             Triple("modelo", idModelo != null && !(modeloEsOtro && modeloOtro.isBlank()), R.string.publish_error_model),
             Triple("anio", anio.isNotBlank(), R.string.publish_error_year),
-            Triple("transmision", idTransmision != null, R.string.publish_error_transmission),
+            Triple(
+                "transmision",
+                idTransmision != null && !(transmisionEsOtro && transmisionOtraLimpia.isEmpty()),
+                if (transmisionEsOtro) R.string.publish_error_transmission_other else R.string.publish_error_transmission
+            ),
             Triple("kilometraje", kilometraje.any(Char::isDigit), R.string.publish_error_mileage),
-            Triple("carroceria", idCarroceria != null, R.string.publish_error_body_type),
-            Triple("color", idColor != null, R.string.publish_error_color),
+            Triple(
+                "carroceria",
+                idCarroceria != null && !(carroceriaEsOtro && carroceriaOtraLimpia.isEmpty()),
+                if (carroceriaEsOtro) R.string.publish_error_body_type_other else R.string.publish_error_body_type
+            ),
+            Triple(
+                "color",
+                idColor != null && !(colorEsOtro && colorOtroLimpio.isEmpty()),
+                if (colorEsOtro) R.string.publish_error_color_other else R.string.publish_error_color
+            ),
             Triple("duenos", duenos.isNotBlank(), R.string.publish_error_owners),
             Triple("condicion", condicion.isNotBlank(), R.string.publish_error_condition),
             Triple("combustible", combustible.isNotBlank(), R.string.publish_error_fuel),
@@ -152,7 +181,13 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     /** Uno de [COMBUSTIBLES] o vacío (columna tipo_combustible). */
     var combustible by mutableStateOf("")
     var idCarroceria by mutableStateOf<Long?>(null)
+        private set
+    /** Texto libre cuando el tipo de carro es "Otros" (columna carroceria_otra). */
+    var carroceriaOtra by mutableStateOf("")
     var idColor by mutableStateOf<Long?>(null)
+        private set
+    /** Texto libre cuando el color es "Otros" (columna color_otro). */
+    var colorOtro by mutableStateOf("")
     var duenos by mutableStateOf("")
     /** Uno de [CONDICIONES] o vacío (columna condicion_vehiculo). */
     var condicion by mutableStateOf("")
@@ -301,14 +336,13 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     }
 
     /**
-     * Tapa las placas de una foto y llama a [listo] con la versión que se va a subir. Con
-     * [soloSiHayPlaca] (fotos ya publicadas) devuelve la misma si no tenía placa.
+     * Tapa las placas de una foto nueva y llama a [listo] con la versión que se va a subir.
+     * Las que ya estaban publicadas (al editar) no se vuelven a analizar: se revisaron al subirlas.
      */
     private fun prepararFoto(
         context: Context,
         uri: Uri,
         taparPlacas: Boolean,
-        soloSiHayPlaca: Boolean = false,
         listo: suspend (Uri) -> Unit,
     ) {
         val appContext = context.applicationContext
@@ -318,10 +352,9 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
             // recuadros coincide aunque a una se le tapen las placas y a la otra no.
             val exacta = huella(appContext, uri)
             val visual = visuales[uri] ?: HuellaVisual.calcular(appContext, uri)
-            val lista = if (taparPlacas) TapaPlacas.tapar(appContext, uri, soloSiHayPlaca) else uri
+            val lista = if (taparPlacas) TapaPlacas.tapar(appContext, uri) else uri
             huellas[lista] = exacta
             visual?.let { visuales[uri] = it; visuales[lista] = it }
-            if (uri in rutasExistentes || uri in yaPublicadas) yaPublicadas += lista
             listo(lista)
             procesando.remove(uri)
         }
@@ -329,41 +362,11 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
 
     /** Huella visual (HuellaVisual) de la foto original, por Uri (también la de su versión tapada). */
     private val visuales = mutableMapOf<Uri, String>()
-    /** Versiones tapadas de fotos que ya estaban publicadas (al editar). */
-    private val yaPublicadas = mutableSetOf<Uri>()
-    private fun esYaPublicada(uri: Uri) = uri in rutasExistentes || uri in yaPublicadas
+    private fun esYaPublicada(uri: Uri) = uri in rutasExistentes
 
     /** Fotos que ya están en una publicación de otra cuenta (fotos_ya_usadas), marcadas en rojo. */
     var fotosAjenas by mutableStateOf<Set<Uri>>(emptySet())
         private set
-
-    private var existentesRevisadas = false
-
-    /**
-     * Al editar: revisa también las fotos que ya estaban publicadas (menos el tablero). Si
-     * alguna tiene placa, se reemplaza por la versión tapada y esa es la que se sube; así,
-     * aunque el dueño no cambie las fotos, el admin las ve censuradas al revisar la edición.
-     */
-    fun taparPlacasExistentes(context: Context) {
-        if (!isEditing || loadingEdit || existentesRevisadas) return
-        existentesRevisadas = true
-        val appContext = context.applicationContext
-        photos.toList().forEachIndexed { slot, uri ->
-            if (uri == null || uri !in rutasExistentes || slot == photos.lastIndex) return@forEachIndexed
-            prepararFoto(appContext, uri, taparPlacas = true, soloSiHayPlaca = true) { lista ->
-                if (lista != uri && photos[slot] == uri) {
-                    photos[slot] = lista
-                    if (slot < DetectorAutos.ANGULOS_CON_AUTO) revisarAuto(appContext, lista)
-                }
-            }
-        }
-        extraPhotos.toList().filter { it in rutasExistentes }.forEach { uri ->
-            prepararFoto(appContext, uri, taparPlacas = true, soloSiHayPlaca = true) { lista ->
-                val i = extraPhotos.indexOf(uri)
-                if (lista != uri && i >= 0) extraPhotos[i] = lista
-            }
-        }
-    }
 
     private suspend fun revisarAuto(context: Context, uri: Uri) {
         if (!revisandoAuto(uri)) return
@@ -480,6 +483,8 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
         anio = a.anio?.toString().orEmpty()
         precio = a.precio?.toLong()?.toString().orEmpty()
         idTransmision = a.idTransmision
+        // Fuera de la lista: "Otros" con lo que se escribió (v_anuncios.transmision = transmision_otra).
+        transmisionOtra = if (transmisionEsOtro) a.transmision.orEmpty() else ""
         kilometraje = a.kilometraje?.toString().orEmpty()
         recuperadoPorSeguro = a.recuperadoPorSeguro == true
         facturaOriginal = a.facturaOriginal == true
@@ -488,8 +493,12 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
         separarMotor(a.cilindrada.orEmpty()).let { (l, asp) -> litros = l; aspiracion = asp }
         combustible = a.combustible.orEmpty()
         idCarroceria = a.idCarroceria
+        carroceriaOtra = if (carroceriaEsOtro) a.carroceria.orEmpty() else ""
         idColor = a.idColor
-        duenos = a.propietariosAnteriores?.toString().orEmpty()
+        // Color fuera de la lista: "Otros" con lo que se escribió (v_anuncios.color = color_otro).
+        colorOtro = if (colorEsOtro) a.color.orEmpty() else ""
+        // El menú ya no tiene "0": si estaba en 0, queda vacío para elegir de nuevo.
+        duenos = a.propietariosAnteriores?.takeIf { it > 0 }?.toString().orEmpty()
         condicion = a.condicionVehiculo.orEmpty()
 
         // Al publicar, los caballos de fuerza se agregaron al final de la descripción.
@@ -543,12 +552,24 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     val modeloNombre: String
         get() = if (modeloEsOtro) modeloOtro.trim()
         else catalogs?.modelos?.firstOrNull { it.id == idModelo }?.nombre.orEmpty()
+    // "Otros" de transmisión, tipo de carro y color: se elige en el catálogo y se escribe el valor.
+    val transmisionEsOtro: Boolean get() = catalogs?.transmisiones?.firstOrNull { it.id == idTransmision }?.esOtro == true
+    val carroceriaEsOtro: Boolean get() = catalogs?.carrocerias?.firstOrNull { it.id == idCarroceria }?.esOtro == true
+    val colorEsOtro: Boolean get() = catalogs?.colores?.firstOrNull { it.id == idColor }?.esOtro == true
+    /** Textos escritos en "Otros": sin espacios a los lados y con la primera letra en mayúscula. */
+    val transmisionOtraLimpia: String get() = limpiarOtro(transmisionOtra)
+    val carroceriaOtraLimpia: String get() = limpiarOtro(carroceriaOtra)
+    val colorOtroLimpio: String get() = limpiarOtro(colorOtro)
+
     val transmisionNombre: String
-        get() = catalogs?.transmisiones?.firstOrNull { it.id == idTransmision }?.nombre.orEmpty()
+        get() = if (transmisionEsOtro) transmisionOtraLimpia
+        else catalogs?.transmisiones?.firstOrNull { it.id == idTransmision }?.nombre.orEmpty()
     val carroceriaNombre: String
-        get() = catalogs?.carrocerias?.firstOrNull { it.id == idCarroceria }?.nombre.orEmpty()
+        get() = if (carroceriaEsOtro) carroceriaOtraLimpia
+        else catalogs?.carrocerias?.firstOrNull { it.id == idCarroceria }?.nombre.orEmpty()
     val colorNombre: String
-        get() = catalogs?.colores?.firstOrNull { it.id == idColor }?.nombre.orEmpty()
+        get() = if (colorEsOtro) colorOtroLimpio
+        else catalogs?.colores?.firstOrNull { it.id == idColor }?.nombre.orEmpty()
 
     val titulo: String get() = listOf(marcaNombre, modeloNombre, anio.trim()).filter { it.isNotEmpty() }.joinToString(" ")
     val precioTexto: String get() = Formato.precio(precio.filter(Char::isDigit).toDoubleOrNull())
@@ -572,6 +593,30 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
         fotosAjenas = fotosAjenas - uri
     }
 
+    /** Otra transmisión: se oculta el campo de "Otros" y se descarta lo escrito. */
+    fun selectTransmision(id: Long) {
+        if (id != idTransmision) {
+            idTransmision = id
+            transmisionOtra = ""
+        }
+    }
+
+    /** Otro tipo de carro: se oculta el campo de "Otros" y se descarta lo escrito. */
+    fun selectCarroceria(id: Long) {
+        if (id != idCarroceria) {
+            idCarroceria = id
+            carroceriaOtra = ""
+        }
+    }
+
+    /** Otro color: se oculta el campo de "Otros" y se descarta lo escrito. */
+    fun selectColor(id: Long) {
+        if (id != idColor) {
+            idColor = id
+            colorOtro = ""
+        }
+    }
+
     fun selectMarca(id: Long) {
         if (id != idMarca) {
             idMarca = id
@@ -592,8 +637,18 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
             nextFromPhotos(context)
             return
         }
-        error = validate(step)
-        if (error == null && step < 4) step++
+        // Un error de campo se muestra debajo del campo (y se lleva la vista ahí), no arriba.
+        val campo = camposDelPaso(step).firstOrNull { errorDe(it) != null }
+        if (campo != null) {
+            marcarCampo(campo)
+            campoAEnfocar = campo
+            enfoqueSignal++
+        } else {
+            // Sin error de campo: al volver a este paso no se debe saltar a un campo ya corregido.
+            campoAEnfocar = null
+        }
+        error = if (campo != null) null else validate(step)
+        if (campo == null && error == null && step < 4) step++
     }
 
     /**
@@ -628,8 +683,8 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
             }
             val fotos = fotosElegidas
             val exactas = fotos.map { huella(appContext, it) }
-            // Solo se calcula aquí la de fotos ya publicadas que no pasaron por prepararFoto (el
-            // tablero al editar); las demás se calcularon del original al elegirlas.
+            // Solo se calcula aquí la de las fotos ya publicadas (al editar, no pasan por
+            // prepararFoto); las nuevas se calcularon del original al elegirlas.
             val vis = fotos.map { u ->
                 visuales[u] ?: if (u in rutasExistentes) HuellaVisual.calcular(appContext, u)?.also { visuales[u] = it } else null
             }
@@ -700,30 +755,41 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
         return true
     }
 
-    private fun validate(paso: Int): String? = when (paso) {
-        1 -> {
+    /** Mensaje de error de [campo] con lo que tiene ahora, o null si está bien. */
+    fun errorDe(campo: String): String? = when (campo) {
+        "anio" -> {
             val anioActual = Calendar.getInstance().get(Calendar.YEAR)
             val anioNum = anio.trim().toIntOrNull()
-            // El primer campo vacío, en el mismo orden del formulario.
-            val falta = ordenCampos.firstOrNull { !it.second }
-            when {
-                falta != null -> texto(falta.third)
-                anioNum == null || anioNum !in 1900..(anioActual + 1) -> texto(R.string.publish_error_year)
-                (cilindros.filter(Char::isDigit).toIntOrNull() ?: 0) > MAX_CILINDROS -> texto(R.string.publish_error_cylinders, MAX_CILINDROS)
-                else -> errorDocumento(tipoDocumento, documentoTexto, documentoNuevo != null || documentoRuta != null)?.let { texto(it) }
-            }
+            if (anioNum == null || anioNum !in 1900..(anioActual + 1)) texto(R.string.publish_error_year) else null
         }
+        "cilindros" -> when {
+            !esElectrico && cilindros.isBlank() -> texto(R.string.publish_error_cylinders_required)
+            (cilindros.filter(Char::isDigit).toIntOrNull() ?: 0) > MAX_CILINDROS -> texto(R.string.publish_error_cylinders, MAX_CILINDROS)
+            else -> null
+        }
+        "documento_tipo" -> if (tipoDocumento.isEmpty()) texto(R.string.publish_error_document_type) else null
+        "documento" -> if (tipoDocumento.isEmpty()) null
+            else errorDocumento(tipoDocumento, documentoTexto, documentoNuevo != null || documentoRuta != null)?.let { texto(it) }
+        "descripcion" -> if (descripcion.isBlank()) texto(R.string.publish_error_description) else null
+        // El precio va al final del formulario, junto con la sugerencia de autos similares.
+        "precio" -> if ((precio.filter(Char::isDigit).toLongOrNull() ?: 0) <= 0) texto(R.string.publish_error_price) else null
+        // El primer campo vacío, en el mismo orden del formulario.
+        else -> ordenCampos.firstOrNull { it.first == campo }?.takeIf { !it.second }?.let { texto(it.third) }
+    }
+
+    /** Campos con validación de cada paso, en el orden del formulario (el 2 son las fotos). */
+    private fun camposDelPaso(paso: Int): List<String> = when (paso) {
+        1 -> ordenCampos.map { it.first } + listOf("documento_tipo", "documento")
+        3 -> listOf("descripcion", "precio")
+        else -> emptyList()
+    }
+
+    private fun validate(paso: Int): String? = when (paso) {
         2 -> photos.indices.filter { photos[it] == null }
             .takeIf { it.isNotEmpty() }
             ?.let { texto(R.string.publish_error_required_photos, nombresFotos(it)) }
             ?: if (fotosElegidas.size > MAX_FOTOS) texto(R.string.publish_photos_limit, MAX_FOTOS) else null
-        3 -> when {
-            descripcion.isBlank() -> texto(R.string.publish_error_description)
-            // El precio va al final del formulario, junto con la sugerencia de autos similares.
-            (precio.filter(Char::isDigit).toLongOrNull() ?: 0) <= 0 -> texto(R.string.publish_error_price)
-            else -> null
-        }
-        else -> null
+        else -> camposDelPaso(paso).firstNotNullOfOrNull { errorDe(it) }
     }
 
     // ── Publicar ─────────────────────────────────────────────────────────────
@@ -782,8 +848,12 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
                     put("aire_acondicionado", aireAcondicionado)
                     put("condicion_vehiculo", condicion)
                     put("id_color", idColor)
+                    // Con "Otros" se guarda lo que escribió (la BD lo exige justo en ese caso).
+                    put("color_otro", if (colorEsOtro) colorOtroLimpio else null)
                     put("id_transmision", idTransmision)
+                    put("transmision_otra", if (transmisionEsOtro) transmisionOtraLimpia else null)
                     put("id_carroceria", idCarroceria)
+                    put("carroceria_otra", if (carroceriaEsOtro) carroceriaOtraLimpia else null)
                     put("numero_propietarios_anteriores", duenos.filter(Char::isDigit).toIntOrNull() ?: 0)
                     put("cilindros", if (esElectrico) null else cilindros.filter(Char::isDigit).toIntOrNull())
                     put("cilindrada", motor.trim().ifEmpty { null })
@@ -893,6 +963,11 @@ class PublishViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
         /** VIN: 17 letras o números sin I, O ni Q. Placa: 4 a 10 letras, números o guiones. */
         private val VIN = Regex("^[A-HJ-NPR-Z0-9]{17}$")
         private val PLACA = Regex("^[A-Z0-9-]{4,10}$")
+
+        private val ESPANOL: Locale = Locale.forLanguageTag("es")
+
+        /** Texto escrito en "Otros" (color, transmisión, tipo): sin espacios a los lados y con mayúscula inicial. */
+        fun limpiarOtro(texto: String): String = texto.trim().replaceFirstChar { it.titlecase(ESPANOL) }
 
         /** VIN o placa sin espacios y en mayúsculas (igual que documento_vehiculo_valido en la BD). */
         fun normalizarDocumento(texto: String): String = texto.filterNot(Char::isWhitespace).uppercase()

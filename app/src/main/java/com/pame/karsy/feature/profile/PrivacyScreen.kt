@@ -1,10 +1,9 @@
 package com.pame.karsy.feature.profile
 
+import com.pame.karsy.core.components.CargandoBloqueo
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,6 +55,8 @@ import com.pame.karsy.core.theme.KarsyCharcoal
 import com.pame.karsy.core.theme.KarsyError
 import com.pame.karsy.core.theme.KarsyMid
 import com.pame.karsy.core.theme.KarsySuccess
+import com.pame.karsy.core.theme.KarsyTextSize
+import com.pame.karsy.core.util.abrirAjustesDeNotificaciones
 import com.pame.karsy.core.util.safeCall
 import com.pame.karsy.core.supabase.mensajeUsuario
 import com.pame.karsy.data.repository.AuthRepository
@@ -73,6 +74,8 @@ fun PrivacyScreen(
     onSignedOutEverywhere: () -> Unit,
     vm: ProfileViewModel = viewModel(),
 ) {
+    // Mientras guarda o envía, no deja tocar nada más (evita errores por acciones a medias).
+    CargandoBloqueo(vm.saving)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var passwordOpen by rememberSaveable { mutableStateOf(false) }
@@ -106,7 +109,7 @@ fun PrivacyScreen(
                     Text(
                         it,
                         fontFamily = DmSans,
-                        fontSize = 13.sp,
+                        fontSize = KarsyTextSize.Body,
                         color = KarsyCharcoal,
                         modifier = Modifier.padding(bottom = 14.dp)
                     )
@@ -139,10 +142,7 @@ fun PrivacyScreen(
                         descriptionColor = if (notificationsOn) KarsySuccess else KarsyError,
                     ) {
                         // Ajustes de notificaciones de Karsy en el teléfono.
-                        context.startActivity(
-                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                        )
+                        abrirAjustesDeNotificaciones(context)
                     }
                 }
             }
@@ -222,7 +222,7 @@ private fun SectionLabel(@StringRes textRes: Int) {
     Text(
         stringResource(textRes).uppercase(),
         fontFamily = DmSans,
-        fontSize = 12.sp,
+        fontSize = KarsyTextSize.Small,
         fontWeight = FontWeight.Bold,
         letterSpacing = 0.6.sp,
         color = KarsyMid,
@@ -246,17 +246,17 @@ private fun PrivacyRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text(icon, fontSize = 22.sp, textAlign = TextAlign.Center, modifier = Modifier.width(36.dp))
+        Text(icon, fontSize = KarsyTextSize.HeadlineLarge, textAlign = TextAlign.Center, modifier = Modifier.width(36.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 stringResource(labelRes),
                 fontFamily = DmSans,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
+                fontSize = KarsyTextSize.Subtitle,
                 color = KarsyCharcoal
             )
             Spacer(Modifier.height(2.dp))
-            Text(description, fontFamily = DmSans, fontSize = 13.sp, color = descriptionColor)
+            Text(description, fontFamily = DmSans, fontSize = KarsyTextSize.Body, color = descriptionColor)
         }
         RowChevron()
     }

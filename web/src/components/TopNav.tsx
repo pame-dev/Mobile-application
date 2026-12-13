@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { unreadCount } from '../data/account'
+import { panelPendientes } from '../data/admin'
 import { useI18n } from '../i18n/I18nContext'
-import { FILTER_KEYS, SIN_FILTROS, filtrosDeUrl, type Filtros } from '../lib/filtros'
 import { iniciales } from '../lib/format'
 import { publicUrl } from '../lib/supabase'
 import { useSession } from '../session/SessionContext'
-import { FilterFields } from './Filters'
 import { Icon, type IconName } from './Icon'
 import { LangSwitch } from './LangSwitch'
-import { recordarBusqueda, SugerenciasBusqueda } from './SugerenciasBusqueda'
 import { EVENTO_CAMBIOS, type Tabla } from '../lib/tiempoReal'
 import { ModalHead, useUi } from './Ui'
 
@@ -20,64 +18,6 @@ export function Brand({ light = false }: { light?: boolean }) {
       <img src="/logo.png" alt="" />
       Karsy
     </button>
-  )
-}
-
-/** Panel de filtros de la barra (mismos campos que el menú de filtros de la app); se aplica a Inicio. */
-function FilterPanel({ onClose }: { onClose: () => void }) {
-  const { mode } = useSession()
-  const navigate = useNavigate()
-  const [params] = useSearchParams()
-  const [draft, setDraft] = useState<Filtros>(() => filtrosDeUrl(params))
-  const { t } = useI18n()
-
-  const aplicar = (valores: Filtros) => {
-    const next = new URLSearchParams(params)
-    for (const k of FILTER_KEYS) {
-      const v = valores[k]?.trim()
-      if (v) next.set(k, v)
-      else next.delete(k)
-    }
-    onClose()
-    navigate({ pathname: '/', search: next.toString() })
-  }
-
-  // Igual que la app: los visitantes ven la invitación a registrarse en lugar de los filtros.
-  if (mode === 'guest') {
-    return (
-      <div className="filterpop">
-        <h3>{t('filters.title')}</h3>
-        <div className="note info">
-          {t('filters.guest')}
-          <br />
-          <a
-            href="/registro"
-            onClick={(e) => {
-              e.preventDefault()
-              onClose()
-              navigate('/registro')
-            }}
-          >
-            <b>{t('filters.registerFree')}</b>
-          </a>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="filterpop">
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <h3>{t('filters.title')}</h3>
-        <button style={{ background: 'none', border: 0, color: 'var(--teal-text)', fontWeight: 600 }} onClick={() => aplicar(SIN_FILTROS)}>
-          {t('filters.clear')}
-        </button>
-      </div>
-      <FilterFields draft={draft} onChange={setDraft} />
-      <button className="btn btn-primary btn-block" onClick={() => aplicar(draft)}>
-        {t('filters.apply')}
-      </button>
-    </div>
   )
 }
 
@@ -114,14 +54,10 @@ export function TopNav() {
   const { t } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
-  const [params] = useSearchParams()
-  const [filtersOpen, setFiltersOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   /** Menú de hamburguesa (pantallas de 1000 px o menos). */
   const [menuMovil, setMenuMovil] = useState(false)
   const cerrarMenuMovil = useCallback(() => setMenuMovil(false), [])
-  const [q, setQ] = useState(params.get('q') ?? '')
-  const searchRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const [sinLeer, setSinLeer] = useState(0)
 
@@ -142,33 +78,28 @@ export function TopNav() {
     }
   }, [account, location.pathname])
 
-  // La búsqueda refleja la URL (p. ej. al volver atrás).
+  // Admin y moderadores: cuántas cosas esperan revisión (junto a "Panel de administración"
+  // y como puntito en el avatar). Se revisa al cambiar de pantalla y al abrir un menú.
+  const [pendientes, setPendientes] = useState(0)
+  const rolPanel = account?.rolPanel
   useEffect(() => {
-    setQ(params.get('q') ?? '')
-  }, [params])
+    if (!rolPanel) return setPendientes(0)
+    void panelPendientes().then(setPendientes).catch(() => undefined)
+  }, [rolPanel, location.pathname, menuOpen, menuMovil])
+
   useEffect(() => {
-    setFiltersOpen(false)
     setMenuOpen(false)
     setMenuMovil(false)
   }, [location.pathname])
 
-  // Clic fuera cierra el panel de filtros y el menú de la cuenta.
+  // Clic fuera cierra el menú de la cuenta.
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (filtersOpen && searchRef.current && !searchRef.current.contains(e.target as Node)) setFiltersOpen(false)
       if (menuOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
-  }, [filtersOpen, menuOpen])
-
-  const buscar = () => {
-    const next = new URLSearchParams(location.pathname === '/' ? params : undefined)
-    if (q.trim()) next.set('q', q.trim())
-    else next.delete('q')
-    recordarBusqueda(q, account?.id)
-    navigate({ pathname: '/', search: next.toString() })
-  }
+  }, [menuOpen])
 
   const links: [string, string, IconName][] = [
     ['/', t('nav.home'), 'home'],
@@ -178,16 +109,15 @@ export function TopNav() {
   const activo = (to: string) => (to === '/' ? location.pathname === '/' : location.pathname.startsWith(to))
   const irA = (to: string) =>
     to === '/favoritos' && mode === 'guest'
-      ? toast(t('nav.favoritesGuest'), { label: t('nav.registerMe'), onClick: () => navigate('/registro') })
+      ? toast(t('nav.favoritesGuest'), { label: t('nav.registerMe'), onClick: () => navigate('/registro', { state: { from: location.pathname + location.search } }) })
       : navigate(to)
-  /** Opciones de la cuenta: las usa el menú del avatar y el de hamburguesa. */
+  /** Opciones de la cuenta: las usa el menú del avatar y el de hamburguesa (Mi perfil es el encabezado). */
   const cuentaItems: [string, string, IconName][] = [
-    ['/perfil', t('nav.myProfile'), 'user'],
     ['/panel', t('nav.myDashboard'), 'chart'],
     ['/historial', t('nav.history'), 'history'],
     ['/configuracion', t('nav.settings'), 'settings'],
-    ...(account?.rolPanel ? [['/admin', t('nav.adminPanel'), 'shield'] as [string, string, IconName]] : []),
   ]
+  const textoPendientes = pendientes === 1 ? t('nav.pendingOne') : t('nav.pendingMany', { n: pendientes })
   const foto = publicUrl(account?.fotoPerfil)
 
   return (
@@ -206,33 +136,6 @@ export function TopNav() {
             </button>
           ))}
         </nav>
-        <div className="navsearch" ref={searchRef}>
-          <form
-            className="inputicon grow"
-            role="search"
-            onSubmit={(e) => {
-              e.preventDefault()
-              buscar()
-            }}
-          >
-            <Icon name="search" size={18} />
-            {/* Sugerencias: búsquedas recientes y marcas. */}
-            <input className="input" id="navq" list="navq-sugerencias" autoComplete="off" placeholder={t('nav.searchPlaceholder')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('nav.searchLabel')} />
-            <SugerenciasBusqueda id="navq-sugerencias" />
-          </form>
-          <button
-            className={`btn filterbtn ${filtersOpen ? 'on' : ''}`}
-            aria-expanded={filtersOpen}
-            onClick={() => {
-              setFiltersOpen((v) => !v)
-              setMenuOpen(false)
-            }}
-          >
-            <Icon name="filter" size={18} />
-            <span>{t('nav.filters')}</span>
-          </button>
-          {filtersOpen && <FilterPanel onClose={() => setFiltersOpen(false)} />}
-        </div>
         <div className="row" style={{ marginLeft: 'auto' }}>
           {mode === 'guest' ? (
             <>
@@ -256,33 +159,51 @@ export function TopNav() {
               <div className="navdesk" style={{ position: 'relative' }} ref={menuRef}>
                 <button
                   className="avatar"
-                  aria-label={t('nav.myAccount')}
+                  aria-label={pendientes > 0 ? `${t('nav.myAccount')} · ${textoPendientes}` : t('nav.myAccount')}
                   aria-expanded={menuOpen}
                   onClick={() => {
                     setMenuOpen((v) => !v)
-                    setFiltersOpen(false)
                   }}
                 >
                   {foto ? <img src={foto} alt="" /> : iniciales(account!.nombre)}
                 </button>
+                {pendientes > 0 && <span className="puntito" aria-hidden />}
                 {menuOpen && (
                   <div className="menu">
-                    <div style={{ padding: 'var(--s-3) var(--s-3) var(--s-2)' }}>
-                      <b className="ink">{account!.nombre}</b>
-                      <div className="muted text-xs">
-                        {account!.correo} · {account!.esAdmin ? t('nav.admin') : account!.tipoCuenta === 'lote' ? t('nav.lot') : t('nav.individual')}
-                      </div>
-                    </div>
+                    {/* Tocar el encabezado lleva a Mi perfil. */}
+                    <button className={`menuperfil${activo('/perfil') ? ' on' : ''}`} aria-label={t('nav.goProfile')} onClick={() => navigate('/perfil')}>
+                      <span style={{ minWidth: 0 }}>
+                        <b className="ink ellipsis">{account!.nombre}</b>
+                        <span className="muted text-xs ellipsis">
+                          {account!.correo} · {account!.esAdmin ? t('nav.admin') : account!.tipoCuenta === 'lote' ? t('nav.lot') : t('nav.individual')}
+                        </span>
+                      </span>
+                    </button>
                     <hr />
+                    <span className="menugrupo">{t('nav.groupAccount')}</span>
                     {cuentaItems.map(([to, texto, i]) => (
-                      <button key={to} onClick={() => navigate(to)}>
+                      <button key={to} className={activo(to) ? 'on' : ''} onClick={() => navigate(to)}>
                         <Icon name={i} size={18} />
                         {texto}
                       </button>
                     ))}
+                    {account!.rolPanel && (
+                      <>
+                        <span className="menugrupo">{t('nav.groupAdmin')}</span>
+                        <button className={activo('/admin') ? 'on' : ''} onClick={() => navigate('/admin')}>
+                          <Icon name="shield" size={18} />
+                          {t('nav.adminPanel')}
+                          {pendientes > 0 && (
+                            <span className="badge b-dang menucuenta" aria-label={textoPendientes}>
+                              {pendientes > 99 ? '99+' : pendientes}
+                            </span>
+                          )}
+                        </button>
+                      </>
+                    )}
                     <hr />
                     <button
-                      style={{ color: 'var(--error)' }}
+                      style={{ color: 'var(--error-text)' }}
                       onClick={() => {
                         setMenuOpen(false)
                         openModal(<LogoutModal />)
@@ -310,6 +231,8 @@ export function TopNav() {
         <MenuMovil
           links={links}
           cuentaItems={cuentaItems}
+          pendientes={pendientes}
+          textoPendientes={textoPendientes}
           activo={activo}
           irA={irA}
           onCerrar={cerrarMenuMovil}
@@ -321,19 +244,23 @@ export function TopNav() {
 
 /**
  * Menú de hamburguesa (1000 px o menos): panel que se desliza desde la derecha con todo
- * lo del encabezado: buscador y filtros, Inicio / Lotes / Favoritos, entrar o registrarse
+ * lo del encabezado: Inicio / Lotes / Favoritos, entrar o registrarse
  * (visitante) o Publicar y las opciones de la cuenta, cerrar sesión e idioma. Se cierra
  * con la X, tocando afuera, con Esc, al cambiar de pantalla o si la ventana se agranda.
  */
 function MenuMovil({
   links,
   cuentaItems,
+  pendientes,
+  textoPendientes,
   activo,
   irA,
   onCerrar,
 }: {
   links: [string, string, IconName][]
   cuentaItems: [string, string, IconName][]
+  pendientes: number
+  textoPendientes: string
   activo: (to: string) => boolean
   irA: (to: string) => void
   onCerrar: () => void
@@ -343,9 +270,6 @@ function MenuMovil({
   const { t } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
-  const [params] = useSearchParams()
-  const [q, setQ] = useState(params.get('q') ?? '')
-  const [filtros, setFiltros] = useState(false)
   const cerrarRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLElement>(null)
   /** Solo cierra si el clic empezó y terminó en el fondo (no al soltar ahí tras seleccionar texto). */
@@ -386,14 +310,6 @@ function MenuMovil({
     }
   }, [onCerrar])
 
-  const buscar = () => {
-    const next = new URLSearchParams(location.pathname === '/' ? params : undefined)
-    if (q.trim()) next.set('q', q.trim())
-    else next.delete('q')
-    recordarBusqueda(q, account?.id)
-    navigate({ pathname: '/', search: next.toString() })
-    onCerrar()
-  }
   const ir = (to: string) => {
     irA(to)
     onCerrar()
@@ -408,19 +324,20 @@ function MenuMovil({
       <aside ref={panelRef} className="drawer" role="dialog" aria-modal="true" aria-label={t('nav.menu')}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           {account ? (
-            <div className="row" style={{ minWidth: 0 }}>
+            // Tocar el encabezado lleva a Mi perfil.
+            <button className={`drawerperfil${activo('/perfil') ? ' on' : ''}`} aria-label={t('nav.goProfile')} onClick={() => ir('/perfil')}>
               <span className="avatar" aria-hidden>
                 {foto ? <img src={foto} alt="" /> : iniciales(account.nombre)}
               </span>
-              <div style={{ minWidth: 0 }}>
+              <span style={{ minWidth: 0 }}>
                 <b style={{ display: 'block' }} className="ellipsis ink">
                   {account.nombre}
                 </b>
                 <span className="muted ellipsis text-xs" style={{ display: 'block' }}>
                   {account.esAdmin ? t('nav.admin') : account.tipoCuenta === 'lote' ? t('nav.lot') : t('nav.individual')}
                 </span>
-              </div>
-            </div>
+              </span>
+            </button>
           ) : (
             <b className="ink">{t('nav.menu')}</b>
           )}
@@ -429,56 +346,64 @@ function MenuMovil({
           </button>
         </div>
 
-        {/* Con sesión, el idioma va arriba y con su nombre (los usuarios no lo encontraban al fondo).
-            El visitante lo tiene en la barra de arriba. */}
-        {mode !== 'guest' && (
-          <div className="drawerlang">
-            <span>{t('footer.language')}</span>
-            <LangSwitch />
-          </div>
-        )}
-
-        <div className="drawersearch">
-          <form
-            className="inputicon grow"
-            role="search"
-            onSubmit={(e) => {
-              e.preventDefault()
-              buscar()
-            }}
-          >
-            <Icon name="search" size={18} />
-            <input className="input" list="drawerq-sugerencias" autoComplete="off" placeholder={t('nav.searchPlaceholder')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('nav.searchLabel')} />
-            <SugerenciasBusqueda id="drawerq-sugerencias" />
-          </form>
-          <button className={`btn filterbtn ${filtros ? 'on' : ''}`} aria-expanded={filtros} onClick={() => setFiltros((v) => !v)}>
-            <Icon name="filter" size={18} />
-            <span>{t('nav.filters')}</span>
-          </button>
-        </div>
-        {filtros && <FilterPanel onClose={onCerrar} />}
-
-        {/* Una sola lista con la misma separación: navegación, cuenta y cerrar sesión. */}
+        {/* Por grupos: explorar, tu cuenta y (admin o moderador) administración. */}
         <nav className="drawerlinks">
-          {[...links, ...(mode === 'guest' ? [] : cuentaItems)].map(([to, texto, i]) => (
+          <span className="menugrupo">{t('nav.groupExplore')}</span>
+          {links.map(([to, texto, i]) => (
             <button key={to} className={activo(to) ? 'on' : ''} onClick={() => ir(to)}>
               <Icon name={i} size={18} />
               {texto}
             </button>
           ))}
           {mode !== 'guest' && (
-            <button
-              style={{ color: 'var(--error)' }}
-              onClick={() => {
-                onCerrar()
-                openModal(<LogoutModal />)
-              }}
-            >
-              <Icon name="logout" size={18} />
-              {t('nav.logout')}
-            </button>
+            <>
+              <span className="menugrupo">{t('nav.groupAccount')}</span>
+              {cuentaItems.map(([to, texto, i]) => (
+                <button key={to} className={activo(to) ? 'on' : ''} onClick={() => ir(to)}>
+                  <Icon name={i} size={18} />
+                  {texto}
+                </button>
+              ))}
+            </>
+          )}
+          {account?.rolPanel && (
+            <>
+              <span className="menugrupo">{t('nav.groupAdmin')}</span>
+              <button className={activo('/admin') ? 'on' : ''} onClick={() => ir('/admin')}>
+                <Icon name="shield" size={18} />
+                {t('nav.adminPanel')}
+                {pendientes > 0 && (
+                  <span className="badge b-dang menucuenta" aria-label={textoPendientes}>
+                    {pendientes > 99 ? '99+' : pendientes}
+                  </span>
+                )}
+              </button>
+            </>
           )}
         </nav>
+
+        {/* Con sesión: idioma y cerrar sesión al final, separados de lo demás.
+            El visitante tiene el idioma en la barra de arriba. */}
+        {mode !== 'guest' && (
+          <div className="drawerpie">
+            <div className="drawerlang">
+              <span>{t('footer.language')}</span>
+              <LangSwitch />
+            </div>
+            <nav className="drawerlinks">
+              <button
+                style={{ color: 'var(--error-text)' }}
+                onClick={() => {
+                  onCerrar()
+                  openModal(<LogoutModal />)
+                }}
+              >
+                <Icon name="logout" size={18} />
+                {t('nav.logout')}
+              </button>
+            </nav>
+          </div>
+        )}
 
         {mode === 'guest' && (
           <div className="col gap-3">

@@ -13,6 +13,8 @@ data class AnuncioDto(
     @SerialName("id_propietario") val idPropietario: String,
     @SerialName("propietario_nombre") val propietarioNombre: String,
     @SerialName("propietario_tipo") val propietarioTipo: String,
+    /** cuentas.verificado del dueño (20261103120000_verificado_en_anuncios); false si la vista aún no lo trae. */
+    @SerialName("propietario_verificado") val propietarioVerificado: Boolean = false,
     @SerialName("propietario_foto") val propietarioFoto: String? = null,
     val titulo: String? = null,
     val descripcion: String? = null,
@@ -115,6 +117,7 @@ data class LoteCuentaDto(
     @SerialName("descripcion_corta") val descripcionCorta: String? = null,
     @SerialName("estado_perfil_ubi") val estado: String,
     @SerialName("municipio_perfil_ubi") val municipio: String,
+    @SerialName("foto_portada") val fotoPortada: String? = null,
     /** Insignia "Lote verificado". */
     val verificado: Boolean = false,
 )
@@ -137,6 +140,10 @@ data class VerificacionUsuarioDto(
     @SerialName("motivo_rechazo") val motivoRechazo: String? = null,
     @SerialName("fecha_envio") val fechaEnvio: String? = null,
     @SerialName("fecha_revision") val fechaRevision: String? = null,
+    /** 'constancia_situacion_fiscal' (archivo en archivo_path) o 'curp' (texto en curp). */
+    @SerialName("tipo_documento") val tipoDocumento: String? = null,
+    @SerialName("archivo_path") val archivoPath: String? = null,
+    val curp: String? = null,
 )
 
 @Serializable

@@ -9,15 +9,18 @@ import { busquedaVacia, guardarBusqueda, type FiltrosBusqueda } from '../data/bu
 import type { Car } from '../data/types'
 import { useI18n } from '../i18n/I18nContext'
 import type { Clave } from '../i18n/es'
-import { FILTER_KEYS, ORDEN, filtrarCars, filtrosDeUrl, type FilterKey } from '../lib/filtros'
+import { FILTER_KEYS, ORDEN, SIN_FILTROS, filtrarCars, filtrosDeUrl, type FilterKey, type Filtros } from '../lib/filtros'
+import { FilterFields } from '../components/Filters'
 import { nombreCatalogo } from '../lib/catalogo'
 import type { Catalogs } from '../data/types'
 import { entero, km, precio } from '../lib/format'
 import { useSession } from '../session/SessionContext'
 import { useRecargar } from '../lib/tiempoReal'
 import { ModalHead, useUi } from '../components/Ui'
+import { recordarBusqueda, SugerenciasBusqueda } from '../components/SugerenciasBusqueda'
 import { miUbicacion } from '../data/account'
 import { estadosMunicipios, mismoLugar, type EstadoMunicipios } from '../lib/mexico'
+import { CargandoBloqueo } from '../components/CargandoBloqueo'
 
 /** Cada cuánto avanzan solos los destacados (una tarjeta a la vez, como la app). */
 const AUTOPLAY_MS = 3000
@@ -34,6 +37,16 @@ export function Home() {
   const { t } = useI18n()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
+  /** Texto del buscador del banner (como en la app); se mantiene igual a la búsqueda aplicada (?q=). */
+  const [qBanner, setQBanner] = useState(params.get('q') ?? '')
+  useEffect(() => setQBanner(params.get('q') ?? ''), [params])
+  const buscarBanner = () => {
+    const next = new URLSearchParams(params)
+    if (qBanner.trim()) next.set('q', qBanner.trim())
+    else next.delete('q')
+    recordarBusqueda(qBanner, account?.id)
+    setParams(next)
+  }
   const [cars, setCars] = useState<Car[] | null>(null)
   const [error, setError] = useState<Clave | null>(null)
   const [stats, setStats] = useState<{ vehiculos: number; marcas: number; modelos: number } | null>(null)
@@ -99,6 +112,8 @@ export function Home() {
    * guarda: la alerta usa solo los filtros). El tipo viene por nombre en la URL.
    */
   const filtrosActivos = filtrosDeUrl(params)
+  /** Filtros aplicados (sin contar el modelo, que va con la marca) más el orden si no es el de siempre. */
+  const filtrosContados = FILTER_KEYS.filter((k) => filtrosActivos[k] && k !== 'modelo').length + (params.has('orden') ? 1 : 0)
 
   // Filtros aplicados como etiquetas con X (marca y modelo vienen como id: se buscan sus nombres).
   const [cat, setCat] = useState<Catalogs | null>(null)
@@ -137,7 +152,8 @@ export function Home() {
         id_marca: num(f.marca),
         id_modelo: num(f.modelo),
         anio: num(f.anio),
-        id_carroceria: cat.carrocerias.find((c) => !c.esOtro && c.nombre === f.tipo)?.id ?? null,
+        // "Otros" incluido: su id también encuentra los tipos escritos a mano.
+        id_carroceria: cat.carrocerias.find((c) => c.nombre === f.tipo)?.id ?? null,
         precio_min: num(f.min),
         precio_max: num(f.max),
         estado_ubicacion: estadoCerca || null,
@@ -152,15 +168,9 @@ export function Home() {
     }
   }
 
-  const setOrden = (v: string) => {
-    const next = new URLSearchParams(params)
-    if (v === 'recientes') next.delete('orden')
-    else next.set('orden', v)
-    setParams(next, { replace: true })
-  }
-
   return (
     <>
+      <CargandoBloqueo visible={guardando} />
       <section className="hero">
         <div className="wrap heroc">
           <span className="eyebrow">{t('home.eyebrow')}</span>
@@ -170,6 +180,33 @@ export function Home() {
             {t('home.title2')}
           </h1>
           <p>{t('home.lead')}</p>
+          {/* Buscador a la vista en el banner, como en la app (en celular el de la barra está en el menú). */}
+          <form
+            className="herosearch"
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault()
+              buscarBanner()
+            }}
+          >
+            <div className="inputicon grow">
+              <Icon name="search" size={18} />
+              <input
+                className="input"
+                list="heroq-sugerencias"
+                autoComplete="off"
+                placeholder={t('nav.searchPlaceholder')}
+                aria-label={t('nav.searchLabel')}
+                value={qBanner}
+                onChange={(e) => setQBanner(e.target.value)}
+              />
+              <SugerenciasBusqueda id="heroq-sugerencias" />
+            </div>
+            <button type="submit" className="btn btn-primary" aria-label={t('home.searchBtn')}>
+              <Icon name="search" size={18} />
+              <span>{t('home.searchBtn')}</span>
+            </button>
+          </form>
           <div className="stats">
             <div>
               <b className="num">{stats ? entero(stats.vehiculos) : '—'}</b>
@@ -203,8 +240,9 @@ export function Home() {
           </div>
         )}
 
-        {/* Mientras se busca o filtra, los destacados se ocultan para que los resultados queden arriba (igual que la app). */}
-        {!hayFiltros && destacados.length > 0 && (
+        {/* Mientras se busca, los destacados se ocultan para que los resultados queden arriba; con filtros
+            siguen visibles (igual que la app). */}
+        {!params.has('q') && destacados.length > 0 && (
           <>
             <CarruselDestacados cars={destacados} onOpen={(id) => navigate(`/vehiculo/${id}`)} />
           </>
@@ -246,18 +284,15 @@ export function Home() {
                 {t('home.clearFilters')}
               </button>
             )}
-            <select
-              className="input"
-              aria-label={t('sort.label')}
-              value={params.get('orden') ?? 'recientes'}
-              onChange={(e) => setOrden(e.target.value)} style={{ height: 36, width: 'auto', borderRadius: 'var(--r-pill)' }}
+            {/* Filtros y orden en una sola ventana (antes el orden iba aquí y los filtros en la barra). */}
+            <button
+              className={`btn filterbtn solo ${filtrosContados ? 'on' : ''}`}
+              style={{ height: 36, borderRadius: 'var(--r-pill)' }}
+              onClick={() => openModal(<FiltrosInicioModal params={params} onAplicar={(next) => setParams(next, { replace: true })} />)}
             >
-              {ORDEN.map(([v, clave]) => (
-                <option key={v} value={v}>
-                  {t(clave)}
-                </option>
-              ))}
-            </select>
+              <Icon name="filter" size={18} />
+              <span>{t('nav.filters')}{filtrosContados ? ` (${filtrosContados})` : ''}</span>
+            </button>
           </div>
         </div>
 
@@ -557,5 +592,76 @@ function CarruselDestacados({ cars, onOpen }: { cars: Car[]; onOpen: (id: number
         </div>
       </div>
     </>
+  )
+}
+
+/**
+ * Filtros de Inicio con el orden adentro (Más recientes, precio…). Los visitantes solo
+ * eligen el orden y ven la invitación a registrarse, igual que en la app.
+ */
+function FiltrosInicioModal({ params, onAplicar }: { params: URLSearchParams; onAplicar: (next: URLSearchParams) => void }) {
+  const { mode } = useSession()
+  const { closeModal } = useUi()
+  const { t } = useI18n()
+  const navigate = useNavigate()
+  const [draft, setDraft] = useState<Filtros>(() => filtrosDeUrl(params))
+  const [orden, setOrden] = useState(params.get('orden') ?? 'recientes')
+  const invitado = mode === 'guest'
+
+  const aplicar = (valores: Filtros, ordenNuevo: string) => {
+    const next = new URLSearchParams(params)
+    if (!invitado) {
+      for (const k of FILTER_KEYS) {
+        const v = valores[k]?.trim()
+        if (v) next.set(k, v)
+        else next.delete(k)
+      }
+    }
+    if (ordenNuevo === 'recientes') next.delete('orden')
+    else next.set('orden', ordenNuevo)
+    onAplicar(next)
+    closeModal()
+  }
+
+  return (
+    <div className="modal">
+      <ModalHead title={t('filters.modalTitle')} />
+      <div className="field">
+        <label htmlFor="forden">{t('sort.label')}</label>
+        <select className="input" id="forden" value={orden} onChange={(e) => setOrden(e.target.value)}>
+          {ORDEN.map(([v, clave]) => (
+            <option key={v} value={v}>
+              {t(clave)}
+            </option>
+          ))}
+        </select>
+      </div>
+      {invitado ? (
+        <div className="note info">
+          {t('filters.guest')}
+          <br />
+          <a
+            href="/registro"
+            onClick={(e) => {
+              e.preventDefault()
+              closeModal()
+              navigate('/registro')
+            }}
+          >
+            <b>{t('filters.registerFree')}</b>
+          </a>
+        </div>
+      ) : (
+        <FilterFields draft={draft} onChange={setDraft} />
+      )}
+      <div className="grid2">
+        <button className="btn btn-ghost" onClick={() => aplicar(SIN_FILTROS, 'recientes')}>
+          {t('filters.clear')}
+        </button>
+        <button className="btn btn-primary" onClick={() => aplicar(draft, orden)}>
+          {t('filters.apply')}
+        </button>
+      </div>
+    </div>
   )
 }
